@@ -96,22 +96,50 @@
   // never evidence, and History shows it as skipped. 'skip_undone' { skipEventId }
   // takes a skip back. A recovery week marked done by mistake is removed by
   // 'deload_deleted' { deloadEventId }, like a workout.
+  //
+  // A saved workout can be CORRECTED: 'workout_edited' { workoutEventId, result,
+  // voids } carries the record's whole corrected result. The record keeps its id,
+  // its date and its prescription snapshot; for everything derived from it —
+  // outcomes, History, evidence, the sheet — its results are the latest edit's.
+  // 'voids' lists the set confirmations (evidence_confirmed) that no longer point
+  // at the set they confirmed (the set was removed, moved or became another
+  // exercise): they stop counting, and the set can be confirmed again.
+  // What deletions, undone skips and corrections do to the log, worked out once
+  // per list of events (a new event makes a new list, so this never goes stale)
+  // — the Path asks for it thousands of times in one render.
+  var _marks = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  function marks(state) {
+    var evs = events(state), m = _marks && _marks.get(evs);
+    if (m) return m;
+    m = { workoutGone: {}, deloadGone: {}, skipGone: {}, voided: {}, edits: {}, edited: {} };
+    evs.forEach(function (e) {
+      if (e.type === 'workout_deleted') m.workoutGone[e.workoutEventId] = true;
+      else if (e.type === 'deload_deleted') m.deloadGone[e.deloadEventId] = true;
+      else if (e.type === 'skip_undone') m.skipGone[e.skipEventId] = true;
+      else if (e.type === 'workout_edited') {
+        (m.edits[e.workoutEventId] = m.edits[e.workoutEventId] || []).push(e);
+        (e.voids || []).forEach(function (id) { m.voided[id] = true; });
+      }
+    });
+    if (_marks) _marks.set(evs, m);
+    return m;
+  }
+  // A record as it stands: with its latest correction, if any (same object each time).
+  function corrected(m, e) {
+    var list = m.edits[e.id]; if (!list) return e;
+    if (m.edited[e.id]) return m.edited[e.id];
+    var last = list[list.length - 1];
+    // the stored summary was the original's: outcomes are read from the result (summaryOf)
+    return (m.edited[e.id] = Object.assign({}, e, { result: last.result || [], summary: null, editedAt: last.at, edits: list.length }));
+  }
   function ofType(state, type) {
     var all = events(state).filter(function (e) { return e.type === type; });
-    var gone = {};
-    if (type === 'workout_completed' || type === 'evidence_confirmed') {
-      events(state).forEach(function (e) { if (e.type === 'workout_deleted') gone[e.workoutEventId] = true; });
-      return all.filter(function (e) { return !gone[type === 'workout_completed' ? e.id : e.workoutEventId]; });
-    }
-    if (type === 'deload_completed') {
-      events(state).forEach(function (e) { if (e.type === 'deload_deleted') gone[e.deloadEventId] = true; });
-      return all.filter(function (e) { return !gone[e.id]; });
-    }
-    if (type === 'workout_skipped' || type === 'deload_skipped') {
-      events(state).forEach(function (e) { if (e.type === 'skip_undone') gone[e.skipEventId] = true; });
-      return all.filter(function (e) { return !gone[e.id]; });
-    }
-    return all;
+    if (type !== 'workout_completed' && type !== 'evidence_confirmed' && type !== 'deload_completed' && type !== 'workout_skipped' && type !== 'deload_skipped') return all;
+    var m = marks(state);
+    if (type === 'workout_completed') return all.filter(function (e) { return !m.workoutGone[e.id]; }).map(function (e) { return corrected(m, e); });
+    if (type === 'evidence_confirmed') return all.filter(function (e) { return !m.workoutGone[e.workoutEventId] && !m.voided[e.id]; });
+    if (type === 'deload_completed') return all.filter(function (e) { return !m.deloadGone[e.id]; });
+    return all.filter(function (e) { return !m.skipGone[e.id]; });
   }
 
   // ---- package -------------------------------------------------------------------
@@ -207,6 +235,10 @@
     return timeBased(dose) && dose.max != null && +value > dose.max ? 'above' : 'met';
   }
   function bilateral(dose) { return !!(dose && (dose.per === 'leg' || dose.per === 'arm')); }
+  // A set is performed once it was recorded (Done). A planned set left open is
+  // not a result: a workout finished before it saves it empty (completionEvent),
+  // so nothing is assumed. Sets from the athlete's own log carry no flag.
+  function recorded(set) { return !!set && set.done !== false; }
   function setOutcome(dose, set) {
     if (!set) return 'not-done';
     if (bilateral(dose)) {
@@ -286,6 +318,15 @@
   function loadText(load) { return load && load.value != null && load.value !== '' ? (+load.value) + ' ' + (load.unit || LOAD_UNIT) : ''; }
   function externalLoad(load) { return !!(load && +load.value > 0); }
 
+  // What a finished run saves: exactly what was recorded. A set never marked
+  // Done keeps its place, empty — a number left on its stepper is not a result.
+  function openSetsEmpty(blocks) {
+    var out = JSON.parse(JSON.stringify(blocks || []));
+    out.forEach(function (r) { (r && r.sets || []).forEach(function (s) {
+      if (s && s.done === false) { if ('value' in s) s.value = null; if ('left' in s) s.left = null; if ('right' in s) s.right = null; if (s.load) s.load = null; }
+    }); });
+    return out;
+  }
   function completionEvent(pkg, workoutId, run, finishedAt) {
     var w = pkg.workouts[workoutId];
     return {
@@ -296,9 +337,44 @@
           unit: snapshotUnit(b), per: (b.dose && b.dose.per) || null, load: b.load || null,
           style: b.style || null, exercise: b.exercise || null, hardExercise: b.hardExercise || null, options: b.options || null, parts: b.parts || null,
           items: b.items ? b.items.map(function (it) { return { easy: it.easy, dose: it.dose.raw }; }) : null }; }) })),
-      result: JSON.parse(JSON.stringify(run.blocks || [])),
-      summary: runSummary(w, run)
+      result: openSetsEmpty(run.blocks),
+      summary: runSummary(w, { blocks: openSetsEmpty(run.blocks) })
     };
+  }
+
+  // A correction of a saved workout: the record's whole corrected result, from
+  // the edited blocks. Only what was performed changes — the prescription
+  // snapshot, the id and the date stay. Each set of an exercise block being
+  // edited carries `_k`, the place it had in the saved record (none for a set
+  // added now). A set given a number in a correction is a performed set. A set
+  // confirmation keeps counting only while its set is still the same set — same
+  // exercise, same place, still recorded — and its number did not go up: the
+  // athlete confirmed that many reps, not more. Its value is read from the
+  // record as always, so a number corrected down is what counts.
+  function editEvent(state, workoutEventId, blocks) {
+    var cur = ofType(state, 'workout_completed').filter(function (e) { return e.id === workoutEventId; })[0];
+    var before = (cur && cur.result) || [];
+    var voids = [];
+    var filled = function (v) { return v != null && v !== ''; };
+    var result = JSON.parse(JSON.stringify(blocks || []));
+    result.forEach(function (r) { (r && r.sets || []).forEach(function (s) {
+      if (s && s.done === false && (filled(s.value) || filled(s.left) || filled(s.right))) s.done = true;
+    }); });
+    ofType(state, 'evidence_confirmed').forEach(function (c) {
+      if (c.workoutEventId !== workoutEventId) return;
+      var ob = before[c.block] || {}, nb = result[c.block] || {};
+      var same = !nb.skipped && (nb.variant || 'easy') === (ob.variant || 'easy');
+      if (same && nb.sets) {
+        var s = nb.sets[c.index], o = (ob.sets || [])[c.index];
+        same = !!s && s._k === c.index && recorded(s) && !(o && filled(o.value) && +s.value > +o.value);
+      } else if (same && nb.minutes) {
+        var v = nb.minutes[c.index], ov = (ob.minutes || [])[c.index];
+        same = c.index < nb.minutes.length && filled(v) && !(filled(ov) && +v > +ov);
+      } else same = false;
+      if (!same) voids.push(c.id);
+    });
+    result = JSON.parse(JSON.stringify(result, function (k, v) { return k === '_k' ? undefined : v; }));
+    return { type: 'workout_edited', workoutEventId: workoutEventId, result: result, voids: voids };
   }
 
   // ---- Max Test (SOURCE: a benchmark, never a pass/fail gate) ---------------------
@@ -429,6 +505,12 @@
   }
   function meets(need, values) {
     return Object.keys(need).every(function (k) { return values[k] != null && values[k] !== '' && +values[k] >= need[k]; });
+  }
+  // A confirmed set counts for its Foundation domain when it is valid and still
+  // meets the domain's standard — a correction can bring its number below it.
+  function evidenceCounts(r) {
+    var d = FOUNDATION.filter(function (x) { return r && x.test === r.test; })[0];
+    return !!r && !!r.valid && (!d || meets(d.need, r.values || {}));
   }
   function ageDays(date, now) { return Math.floor(((now ? new Date(now) : new Date()) - new Date(date)) / DAY); }
 
@@ -634,13 +716,14 @@
     validatePackage: validatePackage, pathNodes: pathNodes, requiredOf: requiredOf, optionalOf: optionalOf,
     startNode: startNode, nodeComplete: nodeComplete, pathView: pathView, workoutStatus: workoutStatus, weekProgress: weekProgress,
     valueOutcome: valueOutcome, setOutcome: setOutcome, blockOutcome: blockOutcome, runSummary: runSummary, bilateral: bilateral,
+    timeBased: timeBased, recorded: recorded, minuteExercise: minuteExercise, editEvent: editEvent,
     completionEvent: completionEvent, completions: completions, summaryOf: summaryOf, skipOf: skipOf, deloadSkipOf: deloadSkipOf,
     blockName: blockName, resultVals: resultVals, sheetRows: sheetRows,
     CLARIFICATIONS: CLARIFICATIONS, applyClarifications: applyClarifications,
     LOAD_UNIT: LOAD_UNIT, loadRelevant: loadRelevant, loadText: loadText,
     maxTestToTest: maxTestToTest, maxTestHistory: maxTestHistory, evidence: evidence,
     CONFIRM_NEEDS: CONFIRM_NEEDS, trainingTest: trainingTest, performedSets: performedSets, trainingEvidence: trainingEvidence,
-    trainingCandidates: trainingCandidates, evidenceWanted: evidenceWanted,
+    trainingCandidates: trainingCandidates, evidenceWanted: evidenceWanted, evidenceCounts: evidenceCounts,
     HISTORY_KIND: HISTORY_KIND, importHistory: importHistory,
     foundationStatus: foundationStatus, academyStatus: academyStatus, migrationEvents: migrationEvents
   };

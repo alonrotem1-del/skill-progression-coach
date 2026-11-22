@@ -34,6 +34,13 @@ async function addEvents(page, evs) {
   await page.reload();
   await expect(page.locator('.fp-path, .fp-wh, .fp-runcard').first()).toBeVisible({ timeout: 15000 });
 }
+// Finish the workout; where planned sets were not recorded the app asks first,
+// and these tests mean to finish anyway (what was recorded is what is saved).
+async function finishRun(page) {
+  await page.locator('[data-finishrun]').click();
+  const anyway = page.locator('[data-finishanyway]');
+  if (await anyway.isVisible()) await anyway.click();
+}
 const required = (weekId, except) => pkg.weeks[weekId].workouts.filter((id) => !pkg.workouts[id].optional && id !== except)
   .map((id) => ({ type: 'workout_completed', workoutId: id, source: 'app', result: [] }));
 
@@ -129,7 +136,7 @@ test.describe('Foundation Path — a workout', () => {
     await page.locator('[data-setdone="0"]').click();
     page.on('dialog', (d) => d.accept());
     for (let i = 1; i < pkg.workouts['P4W4-3'].blocks.length; i++) await page.locator('[data-next]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     await expect(page.locator('.scr')).toContainText('Workout saved');
     await expect(page.locator('.scr')).toContainText('below');
     await page.reload();
@@ -236,7 +243,7 @@ test.describe('Foundation Path — a normal workout set as Foundation evidence',
     for (let k = 0; k < clicks; k++) await page.locator('[data-inc="s0"]').click();   // the first tap sets 8, each next one adds 1
     await page.locator('[data-setdone="0"]').click();
     for (let i = 1; i < pkg.workouts['P4W4-2'].blocks.length; i++) await page.locator('[data-next]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     await expect(page.locator('.scr')).toContainText('Workout saved');
   }
   async function answer(page, fields) {
@@ -585,7 +592,7 @@ test.describe('Foundation Path — history from the athlete\'s own log', () => {
     await page.locator('[data-startpw]').click();
     await page.locator('[data-setdone="0"]').click();
     for (let i = 1; i < pkg.workouts['P4W4-3'].blocks.length; i++) await page.locator('[data-next]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     await expect(page.locator('.scr')).toContainText('Workout saved');
     await expect.poll(queue).toBe(1);                                     // kept, not lost
 
@@ -656,7 +663,7 @@ test.describe('Foundation Path — weight', () => {
     await page.locator('[data-inc="s1W"]').click();
     await expect(page.locator('[data-typed="s1W"]')).toHaveText('10');
     for (const k of [0, 1, 2]) await page.locator('[data-setdone="' + k + '"]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     const saved = page.locator('.scr');
     await expect(saved).toContainText('Workout saved');
     await expect(saved).toContainText('20 kg · L8/R8, L8/R8, L8/R8 reps');
@@ -708,7 +715,7 @@ test.describe('Foundation Path — approved clarifications', () => {
     await page.locator('.fp-set input').press('Enter');
     await page.locator('[data-setdone="0"]').click();
     for (let i = 1; i < pkg.workouts['P3W1-1'].blocks.length; i++) await page.locator('[data-next]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     await expect(page.locator('.scr')).toContainText('Workout saved');
     await expect(page.locator('.fp-sumrow').first()).toContainText('Dips');
     await expect(page.locator('.fp-evbox')).toContainText('Dips · 6 reps');            // real dips can count for F3
@@ -759,7 +766,7 @@ test.describe('Foundation Path — time-based sets', () => {
     await type('s2', '29');
     await page.locator('[data-setdone="2"]').click();
     for (let i = 2; i < pkg.workouts['P5W1-2'].blocks.length; i++) await page.locator('[data-next]').click();
-    await page.locator('[data-finishrun]').click();
+    await finishRun(page);
     const row = page.locator('.fp-sumrow').nth(1);
     await expect(row).toContainText('20, 8, 29 sec');
     await expect(row).toContainText('above');

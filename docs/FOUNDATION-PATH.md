@@ -239,6 +239,32 @@ never copies a value.
     on becomes a skip (workout_deleted / deload_deleted, then the skip) and the place on
     the path stays. All in spc_c_program, already in every backup; older backups restore
     as before (they hold no skips).
+33. A hold has a stopwatch: on the next set to do of any exercise whose dose is in
+    seconds, Start counts up from 0 and Stop saves the seconds measured as that set's
+    result and records it (the rest timer then starts, as with Done). It never stops by
+    itself at the target: 29 sec held on 5–10 sec is saved as 29 (and is "above"). A set
+    per arm or leg is recorded once both sides were measured. The seconds can always be
+    typed or stepped instead. Prescription, sets, rest and range rules are unchanged.
+34. Finishing with planned sets not recorded asks first ("There are planned sets that
+    were not recorded" — Return to workout / Finish anyway) and assumes nothing: a set
+    left open is not a result (`Program.recorded`: done !== false), whatever its fields
+    hold, for outcomes, displays and sheet totals. A saved workout can be corrected
+    (Edit workout, from History or the workout's screen) in the workout screen: sets
+    added, removed or changed (reps, seconds, weight, sides, variation). The correction
+    is an event, workout_edited { workoutEventId, result, voids }: the record keeps its
+    id, date and prescription snapshot, and everything derived reads the corrected
+    result (outcomes, History, evidence, the sheet's rows are replaced). A set
+    confirmation whose set is no longer the same set (removed, moved, another
+    exercise) is listed in `voids` and stops counting; the set can be confirmed again.
+    The draft lives only in memory and never replaces a workout in progress.
+35. EMOM, the current minute: while an EMOM's clock runs (after the 5-second
+    countdown, which is unchanged), the block shows the minute being done — "Minute X
+    of Y" (Y = the minutes planned), its exercise (alternating and cycle EMOMs change
+    it, clarification U-2 included), its target and its reps — and moves on by itself
+    each minute. A minute the clock reaches is logged at the planned reps, to be
+    corrected; minutes not reached are not logged, and nothing past the plan. "View all
+    minutes" shows every minute for review or correction; when the EMOM ends, the full
+    list is shown again. The AMRAP clock is unchanged.
 ## 4. Not in this build
 - **Follow-up before full Academy progression:** unify workout evidence with the
   persistent Evidence Ledger (IndexedDB). Today the Foundation evaluator reads

@@ -2445,10 +2445,10 @@
     toast('Focus updated — recommendation will adjust. You can change it anytime.');
     if(UI.screen==='map') renderMap(); else renderToday();
   }
-  function showSheet(body,wire){
+  function showSheet(body,wire,onBackdrop){
     closeSheet();
     var back=h('<div class="sheet-back"><div class="sheet">'+body+'</div></div>');
-    back.addEventListener('click',function(e){ if(e.target===back) closeSheet(); });
+    back.addEventListener('click',function(e){ if(e.target===back){ closeSheet(); if(onBackdrop) onBackdrop(); } });
     document.body.appendChild(back); UI.sheet=back; if(wire) wire(back);
   }
   function closeSheet(){ if(UI.sheet){UI.sheet.remove();UI.sheet=null;} }
@@ -4573,14 +4573,14 @@
       '<div class="fp-wh"><div class="fp-k">'+esc(w.optional?'Optional session':'Workout '+w.slot+' of 4')+'</div><h1>'+esc(w.optional?'Legs':shortTitle(w))+'</h1>'+
       '<div class="small muted">'+esc(w.header||'')+' · <a href="'+esc(w.url)+'" target="_blank" rel="noopener">Calixpert lesson ↗</a></div></div>';
     var skip=comps.length?null:Program.skipOf(st,id);
+    // A finished workout shows what was done; the prescription stays for a block
+    // with no result. A 'reported' mark has no results to show (and nothing to edit).
+    var rec=comps.filter(function(e){ return e.source!=='reported'&&e.result&&e.result.length; }).pop();
     if(comps.length){
       var last=comps[comps.length-1];
-      html+='<div class="fp-done-note">✓ Done'+(last.source==='reported'?' (reported before this app — no set data)':last.source==='imported'?' (from your log)':' on '+fmtDate(last.finishedAt||last.at))+'</div>';
+      html+='<div class="fp-done-note">✓ Done'+(last.source==='reported'?' (reported before this app — no set data)':last.source==='imported'?' (from your log)':' on '+fmtDate(last.finishedAt||last.at))+(last.editedAt?' · edited':'')+(rec?' <button class="link small fp-editlink" data-editpw>Edit workout</button>':'')+'</div>';
     } else if(skip) html+='<div class="fp-done-note fp-skipped">Skipped '+esc(fmtDate(skip.date||skip.at))+' · not done, no results</div>';
     if(w.warmup&&w.warmup.length) html+='<div class="fp-box"><div class="fp-k">Warm-up</div>'+w.warmup.map(function(x){ return '<div class="fp-li">'+esc(x.name)+'<span>'+esc(x.dose)+'</span></div>'; }).join('')+'</div>';
-    // A finished workout shows what was done; the prescription stays for a block
-    // with no result. A 'reported' mark has no results to show.
-    var rec=comps.filter(function(e){ return e.source!=='reported'&&e.result&&e.result.length; }).pop();
     var recSum=rec?Program.summaryOf(pkg,rec):null;
     html+='<div class="fp-blocks">';
     w.blocks.forEach(function(b,i){
@@ -4619,13 +4619,14 @@
     on('[data-backpath]','click',function(){ setScreen('path'); },wrap);
     on('[data-startpw]','click',function(){ startProgramRun(id); },wrap);
     on('[data-delpw]','click',function(){ deleteProgramWorkout(rec||comps[comps.length-1],renderProgramWorkout); },wrap);
+    on('[data-editpw]','click',function(){ startEditWorkout(rec,function(){ openProgramWorkout(id); }); },wrap);
     on('[data-skippw]','click',function(){
       if(!confirm('Skip '+(w.optional?'Legs':shortTitle(w))+'? It is kept as skipped, not as done: no results are saved, and the week can move on without it.')) return;
       progAdd({type:'workout_skipped',workoutId:id,date:new Date().toISOString()});
       toast('Workout skipped.'); renderProgramWorkout();
     },wrap);
     on('[data-pwtoskip]','click',function(){
-      var counted=real.length?Program.trainingEvidence(st).filter(function(r){ return r.valid&&r.workoutEventId===real[0].id; }).map(function(r){ return domainOf(r.test).id; }):[];
+      var counted=real.length?Program.trainingEvidence(st).filter(function(r){ return Program.evidenceCounts(r)&&r.workoutEventId===real[0].id; }).map(function(r){ return domainOf(r.test).id; }):[];
       if(!confirm('Mark this workout as skipped instead? Its recorded results are removed, it is kept as skipped (not done), and your place on the path stays.'+
         (counted.length?'\nThe set it gave for '+counted.join(', ')+' stops counting.':''))) return;
       comps.forEach(function(e){ progAdd({type:'workout_deleted',workoutEventId:e.id}); });
@@ -4654,28 +4655,79 @@
         return r;
       }) };
   }
-  function saveRun(){ if(UI.prun) Store.set(RUN_KEY,UI.prun); else Store.del(RUN_KEY); }
+  // A saved workout being corrected runs in the same screen (UI.prun.edit), but
+  // only in memory: it never takes the place of a workout in progress.
+  function saveRun(){ if(UI.prun&&UI.prun.edit) return; if(UI.prun) Store.set(RUN_KEY,UI.prun); else Store.del(RUN_KEY); }
   function startProgramRun(id){
     var pkg=getPkg(); var existing=Store.get(RUN_KEY);
     if(existing&&existing.workoutId&&existing.workoutId!==id&&!confirm('Another workout is in progress. Discard it and start this one?')) return;
     UI.prun=(existing&&existing.workoutId===id)?existing:newRun(pkg,id);
-    saveRun(); stopTimer(); stopClock(); UI.screen='prun'; renderProgramRun();
+    measured={}; UI.emomAll=false;
+    saveRun(); stopTimer(); stopClock(); stopHold(); UI.screen='prun'; renderProgramRun();
   }
   function resumeProgramRun(){ var r=Store.get(RUN_KEY); if(!r) return; UI.prun=r; UI.screen='prun'; renderProgramRun(); }
   function restoreProgramRun(){ var r=Store.get(RUN_KEY), pkg=getPkg(); if(!r||!pkg||!pkg.workouts[r.workoutId]) return false; UI.prun=r; UI.screen='prun'; renderProgramRun(); return true; }
 
   var clock=null;
   function stopClock(){ if(clock){ clearInterval(clock.t); clock=null; } }
+  // The stopwatch of a time-based set (a hold): it counts up from 0 until Stop,
+  // never stopping by itself at the target, and what it measured is the set's
+  // seconds. One at a time; leaving the exercise drops it unsaved.
+  var hold=null, measured={};
+  function stopHold(){ if(hold){ clearInterval(hold.t); hold=null; } }
+  function holdSecs(){ return hold?Math.max(0,Math.floor((Date.now()-hold.start)/1000)):0; }
+  function swText(s){ return s<60?s+' sec':fmt(s); }
+  function measuredOf(k){ var key=UI.prun.cursor+'|'+k; return measured[key]||(measured[key]={}); }
+  function stopwatchHtml(b,k,bil){
+    var target='target '+doseText(b.dose);
+    if(hold&&hold.cursor===UI.prun.cursor&&hold.set===k)
+      return '<div class="fp-sw on"><span class="fp-swt" data-swtime>'+swText(holdSecs())+'</span><span class="fp-swl small muted">'+(bil?(hold.side==='left'?'Left':'Right')+' · ':'')+target+'</span><button class="btn sm primary" data-swstop>Stop</button></div>';
+    var m=measuredOf(k);
+    var btns=bil?(m.left?'':'<button class="btn sm ghost" data-swstart="left">▶ Start left</button>')+(m.right?'':'<button class="btn sm ghost" data-swstart="right">▶ Start right</button>'):
+      '<button class="btn sm ghost" data-swstart="value">▶ Start</button>';
+    return btns?'<div class="fp-sw">'+btns+'<span class="fp-swl small muted">Stopwatch · '+target+'</span></div>':'';
+  }
+  // The EMOM clock of the block on screen, and how far it has gone. The minutes
+  // the athlete planned (the base) are what "Minute 3 of 8" counts; a pyramid
+  // has no planned number.
+  function emomTotal(b){ return (b.minutes&&b.minutes.max)||0; }
+  function emomFinished(b,c){ var t=emomTotal(b); return !!c&&!!t&&c.elapsed>=t*60; }
+  function emomPlanned(b,r){
+    if(b.style==='pyramid') return null;
+    return r.plan?r.plan.minutes:(r.minutes.length||emomTotal(b)||null);
+  }
+  // While the clock runs, the screen is the minute being done now: which minute,
+  // its exercise (alternating and cycle EMOMs change it), its target and its reps.
+  function emomFocusHtml(b,r,c){
+    var cd=c.countdown>0, k=cd?0:Math.floor(c.elapsed/60), Y=emomPlanned(b,r), n=r.minutes.length;
+    var ex=Program.minuteExercise(b,r.variant,k)||blockName(b,r.variant);
+    var target=b.style==='pyramid'?esc(b.rule||''):doseText(b.perMinute);
+    var head=(cd?'Up first · ':'')+'Minute '+(k+1)+(Y?(k<Y?' of '+Y:' · past your plan of '+Y):'');
+    var body=k<n?'<div class="fp-set done"><span class="fp-sn">Reps</span>'+stepper('m'+k,r.minutes[k])+'</div>':
+      cd?'':'<button class="btn ghost" data-addmin>+ Minute '+(n+1)+'</button>';
+    return '<div class="fp-focus" id="fpfocus" data-minute="'+(k+1)+'"><div class="fp-k">'+head+'</div><div class="fp-fx">'+esc(ex)+'</div><div class="fp-pres">Target: '+target+'</div>'+body+'</div>';
+  }
+  // A minute the clock has reached is logged at the planned reps, ready to be
+  // corrected; minutes not reached are not logged. Nothing past the plan.
+  function emomReach(b,r){
+    var base=emomBase(b); if(!base||r.skipped||!clock||clock.countdown>0||emomFinished(b,clock)) return;
+    var k=Math.floor(clock.elapsed/60), Y=emomPlanned(b,r)||0, reps=r.plan?r.plan.reps:base.reps;
+    while(r.minutes.length<=k&&r.minutes.length<Y) r.minutes.push(reps);
+  }
   function stepper(attr,val,step){ return '<div class="stepper"><button data-dec="'+attr+'">−</button><span class="num" data-typed="'+attr+'">'+(val==null||val===''?'—':val)+'</span><button data-inc="'+attr+'">+</button></div>'; }
   function outcomeChip(o){ return o==='met'?'<span class="fp-chip ok">in range</span>':o==='above'?'<span class="fp-chip above">above</span>':o==='below'?'<span class="fp-chip below">below</span>':o==='done'?'<span class="fp-chip ok">logged</span>':''; }
 
-  function renderProgramRun(){
+  function renderProgramRun(opts){
     var pkg=getPkg(), run=UI.prun; if(!pkg||!run){ return setScreen('path'); }
+    var keepY=opts&&opts.keepScroll?window.scrollY:0;
     UI.screen='prun';
+    var ed=!!run.edit;
     var w=pkg.workouts[run.workoutId], i=run.cursor, b=w.blocks[i], r=run.blocks[i];
     var outcome=r.skipped?'':Program.blockOutcome(b,r);
-    var html='<div class="wk-top"><div class="between"><button class="link" data-exitrun>&lsaquo; Exit</button><b>'+esc(w.optional?'Legs':shortTitle(w))+'</b><span class="muted small">'+(i+1)+'/'+w.blocks.length+'</span></div>'+
+    var html='<div class="wk-top"><div class="between"><button class="link" data-exitrun>&lsaquo; '+(ed?'Cancel':'Exit')+'</button><b>'+(ed?'Edit · ':'')+esc(w.optional?'Legs':shortTitle(w))+'</b><span class="muted small">'+(i+1)+'/'+w.blocks.length+'</span></div>'+
       '<div class="prog"><i style="width:'+Math.round(i/w.blocks.length*100)+'%"></i></div></div>';
+    // Correcting a saved workout: what was done changes, never the prescription.
+    if(ed) html+='<div class="fp-editnote small">Editing your workout of '+esc(run.edit.date)+'. Only what you did changes; the prescription stays as written.</div>';
     html+='<div class="fp-runcard">';
     if(b.hard||(b.kind==='emom'&&b.hardExercise)){
       // Two Hard options where an approved clarification gives them (U-5): the
@@ -4687,52 +4739,66 @@
     html+='<h2>'+esc(blockName(b,r.variant))+'</h2><div class="fp-pres">'+blockPrescription(b)+'</div>'+(b.kind==='emom'?emomPlan(b):'');
     if(b.kind==='exercise'){
       var bil=Program.bilateral(b.dose), withLoad=loadShown(b,r);
+      // A time-based set (seconds) has a stopwatch, on the next set to do.
+      var swAt=-1;
+      if(!ed&&!r.skipped&&Program.timeBased(b.dose)) for(var q=0;q<r.sets.length;q++) if(!r.sets[q].done){ swAt=q; break; }
       r.sets.forEach(function(s,k){
         var o=Program.setOutcome(b.dose,s);
         html+='<div class="fp-set'+(s.done?' done':'')+'"><span class="fp-sn">'+(b.setsLabel==='rounds'?'Round ':'Set ')+(k+1)+'</span>'+
           (withLoad?'<span class="fp-lr fp-load">'+stepper('s'+k+'W',s.load?s.load.value:null)+' '+Program.LOAD_UNIT+'</span>':'')+
           (bil?'<span class="fp-lr">L '+stepper('s'+k+'L',s.left)+'</span><span class="fp-lr">R '+stepper('s'+k+'R',s.right)+'</span>':stepper('s'+k,s.value))+
-          (s.done?outcomeChip(o):'<button class="btn sm primary" data-setdone="'+k+'">Done</button>')+'</div>';
+          (s.done?outcomeChip(o):'<button class="btn sm primary" data-setdone="'+k+'">Done</button>')+
+          (ed?'<button class="fp-del" data-delset="'+k+'" aria-label="Remove '+(b.setsLabel==='rounds'?'round ':'set ')+(k+1)+'">×</button>':'')+'</div>';
+        if(k===swAt) html+=stopwatchHtml(b,k,bil);
       });
+      if(ed) html+='<button class="btn ghost sm fp-addset" data-addset>+ Add '+(b.setsLabel==='rounds'?'round':'set')+'</button>';
       if(!withLoad) html+='<button class="link small fp-addload" data-addload>+ Weight</button>';
       html+='<div id="rest"></div>';
     } else if(b.kind==='emom'){
-      var mins=r.minutes;
-      html+='<div class="fp-clock" id="fpclock">'+clockHtml(b,r)+'</div>';
-      // Start from a base — how many minutes and how many reps each, from the
-      // prescription — then correct any minute that went differently.
-      if(!mins.length&&emomBase(b)){
-        var pl=r.plan||(r.plan=emomBase(b));
-        html+='<div class="fp-box fp-plan"><div class="fp-k">Your plan for this EMOM</div>'+
-          '<div class="fp-set"><span class="fp-sn fp-wide">Minutes (sets)</span>'+stepper('pm',pl.minutes)+'</div>'+
-          '<div class="fp-set"><span class="fp-sn fp-wide">Reps each minute</span>'+stepper('pr',pl.reps)+'</div>'+
-          '<button class="btn primary" data-useplan>Start: '+pl.minutes+' × '+pl.reps+'</button>'+
-          '<p class="tiny muted">You can change any minute afterwards.</p></div>';
+      var mins=r.minutes, c=!ed&&clock&&clock.block===i?clock:null, fin=emomFinished(b,c);
+      if(!ed) html+='<div class="fp-clock" id="fpclock">'+clockHtml(b,r)+'</div>';
+      if(c&&!fin&&!UI.emomAll){
+        html+=emomFocusHtml(b,r,c)+'<button class="link small fp-allmin" data-emomall>View all minutes</button>';
+      } else {
+        var now=c&&!fin&&c.countdown<=0?Math.floor(c.elapsed/60):-1;
+        // Start from a base — how many minutes and how many reps each, from the
+        // prescription — then correct any minute that went differently.
+        if(!mins.length&&emomBase(b)&&!ed){
+          var pl=r.plan||(r.plan=emomBase(b));
+          html+='<div class="fp-box fp-plan"><div class="fp-k">Your plan for this EMOM</div>'+
+            '<div class="fp-set"><span class="fp-sn fp-wide">Minutes (sets)</span>'+stepper('pm',pl.minutes)+'</div>'+
+            '<div class="fp-set"><span class="fp-sn fp-wide">Reps each minute</span>'+stepper('pr',pl.reps)+'</div>'+
+            '<button class="btn primary" data-useplan>Start: '+pl.minutes+' × '+pl.reps+'</button>'+
+            '<p class="tiny muted">You can change any minute afterwards.</p></div>';
+        }
+        mins.forEach(function(v,k){ var lab=b.style==='alternating'||b.style==='cycle'?(Program.minuteExercise(b,r.variant,k)||''):''; html+='<div class="fp-set done'+(k===now?' now':'')+'"><span class="fp-sn">Min '+(k+1)+'</span>'+(lab?'<span class="fp-ml">'+esc(lab)+'</span>':'')+stepper('m'+k,v)+'</div>'; });
+        if(mins.length||!emomBase(b)||ed) html+='<div class="fp-opts"><button class="btn ghost" data-addmin>+ Minute '+(mins.length+1)+'</button>'+(mins.length?'<button class="btn ghost" data-delmin>Remove minute '+mins.length+'</button>':'')+'</div>';
+        if(c&&!fin) html+='<button class="link small fp-allmin" data-emomnow>Back to the current minute</button>';
       }
-      mins.forEach(function(v,k){ var lab=b.style==='alternating'?(((k+1)%2)?b.parts[0].exercise:b.parts[1].exercise):b.style==='cycle'?b.parts[k%b.parts.length].exercise:''; html+='<div class="fp-set done"><span class="fp-sn">Min '+(k+1)+'</span>'+(lab?'<span class="fp-ml">'+esc(lab)+'</span>':'')+stepper('m'+k,v)+'</div>'; });
-      if(mins.length||!emomBase(b)) html+='<div class="fp-opts"><button class="btn ghost" data-addmin>+ Minute '+(mins.length+1)+'</button>'+(mins.length?'<button class="btn ghost" data-delmin>Remove minute '+mins.length+'</button>':'')+'</div>';
     } else if(b.kind==='amrap'){
       html+=b.items.map(function(it){ return '<div class="fp-li">'+esc(it.easy)+'<span>'+doseText(it.dose)+'</span></div>'; }).join('');
-      html+='<div class="fp-clock" id="fpclock">'+clockHtml(b,r)+'</div>';
+      if(!ed) html+='<div class="fp-clock" id="fpclock">'+clockHtml(b,r)+'</div>';
       html+='<div class="fp-set"><span class="fp-sn">Rounds</span>'+stepper('rounds',r.rounds)+'</div><div class="fp-set"><span class="fp-sn">Extra reps</span>'+stepper('partial',r.partial)+'</div>';
-      var prev=lastAmrap(w.id);
+      var prev=ed?null:lastAmrap(w.id);
       if(prev!=null) html+='<p class="small muted">Last time: '+prev+' rounds. The program says: write it down so you can beat it next time.</p>';
     } else if(b.kind==='circuit'){
       b.items.forEach(function(it,k){ html+='<div class="fp-set"><span class="fp-sn fp-wide">'+esc(it.easy)+'<span class="tiny muted"> '+doseText(it.dose)+'</span></span>'+stepper('c'+k,r.items[k])+'</div>'; });
       html+='<div class="fp-set"><span class="fp-sn">Rounds done</span>'+stepper('rounds',r.rounds)+'</div>';
-      if(b.restBetweenRoundsSec) html+='<button class="btn ghost" data-roundrest>Rest '+restText(b.restBetweenRoundsSec)+' between rounds</button><div id="rest"></div>';
+      if(b.restBetweenRoundsSec&&!ed) html+='<button class="btn ghost" data-roundrest>Rest '+restText(b.restBetweenRoundsSec)+' between rounds</button><div id="rest"></div>';
     }
     // The verdict waits until every set is done; until then, show progress.
     var pending=null;
     if(b.kind==='exercise'&&r.sets.some(function(s){return !s.done;})) pending=r.sets.filter(function(s){return s.done;}).length+' of '+r.sets.length+' '+b.setsLabel+' done';
     if(b.kind==='emom'&&b.minutes&&b.minutes.min!=null&&r.minutes.length<b.minutes.min) pending=r.minutes.length+' of '+b.minutes.min+' minutes logged';
     html+='<div class="fp-out">'+(r.skipped?'<span class="fp-chip">skipped</span>':pending?'<span class="small muted">'+esc(pending)+'</span>':outcomeChip(outcome))+'</div>';
+    if(ed) html+='<button class="link small" data-skip>'+(r.skipped?'Not skipped: I did this exercise':'Mark this exercise skipped')+'</button>';
     html+=qaHtml(pkg,b.qa);
     html+='</div><div class="fp-nav">'+
       (i>0?'<button class="btn ghost" data-prev>Previous</button>':'')+
-      (i<w.blocks.length-1?'<button class="btn ghost" data-skip>'+(r.skipped?'Unskip':'Skip')+'</button><button class="btn primary" data-next>Next</button>':
+      (ed?(i<w.blocks.length-1?'<button class="btn ghost" data-next>Next</button>':'')+'</div><div class="fp-nav fp-save"><button class="btn primary" data-saveedit>Save changes</button>':
+      i<w.blocks.length-1?'<button class="btn ghost" data-skip>'+(r.skipped?'Unskip':'Skip')+'</button><button class="btn primary" data-next>Next</button>':
         '<button class="btn ghost" data-skip>'+(r.skipped?'Unskip':'Skip')+'</button><button class="btn primary" data-finishrun>Finish workout</button>')+'</div>';
-    app.innerHTML=''; var wrap=h('<div class="scr fp-run">'+html+'</div>'); app.appendChild(wrap); window.scrollTo(0,0);
+    app.innerHTML=''; var wrap=h('<div class="scr fp-run">'+html+'</div>'); app.appendChild(wrap); window.scrollTo(0,keepY);
     wireProgramRun(wrap,pkg,w,b,r);
   }
   function clockHtml(b,r){
@@ -4742,8 +4808,9 @@
     if(b.kind==='amrap') return '<div class="t">'+fmt(Math.max(0,total-el))+'</div><div class="muted small">AMRAP '+b.minutes+' min</div><button class="link" data-clock>'+(c&&c.running?'Pause':el?'Resume':'Start timer')+'</button>';
     // The 5-second countdown before minute 1 (once, when the clock starts).
     if(c&&c.countdown>0) return '<div class="t" data-countdown>'+c.countdown+'</div><div class="muted small">Minute 1 starts in</div><button class="link" data-clock>'+(c.running?'Pause':'Resume')+'</button>';
-    var minute=Math.floor(el/60)+1, left=60-(el%60);
-    return '<div class="t">'+fmt(left)+'</div><div class="muted small">'+(c?'Minute '+minute:'Every minute on the minute')+'</div><button class="link" data-clock>'+(c&&c.running?'Pause':el?'Resume':'Start timer')+'</button>';
+    if(emomFinished(b,c)) return '<div class="t">0:00</div><div class="muted small">EMOM complete · '+(total/60)+' min</div>';
+    var minute=Math.floor(el/60)+1, left=60-(el%60), Y=c?emomPlanned(b,r):null;
+    return '<div class="t">'+fmt(left)+'</div><div class="muted small">'+(c?'Minute '+minute+(Y&&minute<=Y?' of '+Y:''):'Every minute on the minute')+'</div><button class="link" data-clock>'+(c&&c.running?'Pause':el?'Resume':'Start timer')+'</button>';
   }
   // The EMOM base: the bottom of the prescribed minutes and reps. A pyramid has
   // no fixed reps per minute, so it is logged minute by minute.
@@ -4754,7 +4821,7 @@
   function lastAmrap(wid){
     var pkg=getPkg(), w=pkg.workouts[wid];
     var same=Program.ofType(progState(),'workout_completed').filter(function(e){ var x=pkg.workouts[e.workoutId]; return x&&x.format==='amrap'&&x.phase===w.phase; });
-    for(var k=same.length-1;k>=0;k--){ var bl=(same[k].result||[])[0]; if(bl&&bl.rounds!=null) return bl.rounds; }
+    for(var k=same.length-1;k>=0;k--){ var bl=(same[k].result||[])[0]; if(bl&&!bl.skipped&&bl.rounds!=null) return bl.rounds; }
     return null;
   }
   // A weight is offered where the exercise is commonly loaded, where the athlete
@@ -4793,7 +4860,7 @@
       var m;
       if((m=attr.match(/^s(\d+)W$/))){ var cur=r.sets[+m[1]].load, lb=loadBase(+m[1]);
         setLoad(+m[1],cur==null?(lb==null?0:lb):Math.max(0,cur.value+delta*2.5)); }
-      else if((m=attr.match(/^s(\d+)([LR])?$/))){ var s=r.sets[+m[1]], key=sideKey(m[2]); s[key]=start(s[key],setBase(+m[1],key)); }
+      else if((m=attr.match(/^s(\d+)([LR])?$/))){ var s=r.sets[+m[1]], key=sideKey(m[2]); s[key]=start(s[key],setBase(+m[1],key)); if(UI.prun.edit) s.done=true; }   // in a correction, a set given a number is a set done
       else if((m=attr.match(/^m(\d+)$/))) r.minutes[+m[1]]=start(r.minutes[+m[1]],(b.perMinute&&b.perMinute.min)||1);
       else if((m=attr.match(/^c(\d+)$/))) r.items[+m[1]]=start(r.items[+m[1]],b.items[+m[1]].dose.min||0);
       else if(attr==='pm') r.plan.minutes=Math.max(1,r.plan.minutes+delta);
@@ -4806,7 +4873,7 @@
     function assign(attr,v){
       var m;
       if((m=attr.match(/^s(\d+)W$/))) return setLoad(+m[1],v);
-      if((m=attr.match(/^s(\d+)([LR])?$/))) return r.sets[+m[1]][sideKey(m[2])]=v;
+      if((m=attr.match(/^s(\d+)([LR])?$/))){ if(UI.prun.edit&&v!=null) r.sets[+m[1]].done=true; return r.sets[+m[1]][sideKey(m[2])]=v; }
       if((m=attr.match(/^m(\d+)$/))) return r.minutes[+m[1]]=v==null?r.minutes[+m[1]]:v;
       if((m=attr.match(/^c(\d+)$/))) return r.items[+m[1]]=v;
       if(attr==='pm') return r.plan.minutes=v>=1?v:r.plan.minutes;
@@ -4832,16 +4899,49 @@
       field.addEventListener('blur',function(){ typed(); num.textContent=stood==null?'—':stood; field.replaceWith(num); if(kg) paintLoads(); });
       num.replaceWith(field); field.focus(); field.select();
     },wrap);
-    on('[data-var]','click',function(e){ r.variant=e.currentTarget.dataset['var']; rememberVariant(b.easy,r.variant); rerender(); },wrap);
+    // (a correction keeps the athlete's usual choice for the next workouts as it is)
+    on('[data-var]','click',function(e){ r.variant=e.currentTarget.dataset['var']; if(!UI.prun.edit) rememberVariant(b.easy,r.variant); rerender(); },wrap);
     on('[data-addload]','click',function(){ r.loadOn=true; rerender(); },wrap);
-    on('[data-setdone]','click',function(e){
-      var k=+e.currentTarget.dataset.setdone, s=r.sets[k];
+    // A set is recorded with Done (or by stopping its stopwatch); then the rest
+    // timer starts, as always. No rest timer while correcting a saved workout.
+    function markDone(k){
+      var s=r.sets[k]; if(!s) return;
+      // Done while the set's stopwatch runs is the same as Stop: the time measured is kept
+      if(hold&&hold.cursor===UI.prun.cursor&&hold.set===k){ s[hold.side]=holdSecs(); if(Program.bilateral(b.dose)) measuredOf(k)[hold.side]=true; stopHold(); }
       if(s.load==null&&loadShown(b,r)){ var lb=loadBase(k); if(lb!=null) s.load={value:lb,unit:Program.LOAD_UNIT}; }
       if(Program.bilateral(b.dose)){ if(s.left==null) s.left=setBase(k,'left'); if(s.right==null) s.right=setBase(k,'right'); } else if(s.value==null) s.value=setBase(k,'value');
       s.done=true; saveRun(); renderProgramRun();
       var more=r.sets.some(function(x){return !x.done;});
-      if(more&&b.restSec) startRest(b.restSec);
+      if(more&&b.restSec&&!UI.prun.edit) startRest(b.restSec);
+    }
+    on('[data-setdone]','click',function(e){ markDone(+e.currentTarget.dataset.setdone); },wrap);
+    // The hold's stopwatch: Start counts up from 0 (a rest timer still running
+    // stops); Stop saves the seconds measured — past the target too, since the
+    // actual hold is the result — and records the set. A set per arm or leg is
+    // recorded once both sides were measured; the seconds can always be typed.
+    on('[data-swstart]','click',function(e){
+      var k=-1; for(var q=0;q<r.sets.length;q++) if(!r.sets[q].done){ k=q; break; }
+      if(k<0) return;
+      stopTimer(); stopHold();
+      hold={cursor:UI.prun.cursor,set:k,side:e.currentTarget.dataset.swstart,start:Date.now(),t:null};
+      hold.t=setInterval(function(){ var el=document.querySelector('[data-swtime]'); if(el) el.textContent=swText(holdSecs()); },250);
+      rerender();
     },wrap);
+    on('[data-swstop]','click',function(){
+      if(!hold) return;
+      var k=hold.set, side=hold.side, secs=holdSecs(), s=r.sets[k];
+      stopHold();
+      if(!s||s.done){ rerender(); return; }
+      s[side]=secs;
+      if(Program.bilateral(b.dose)){ var m=measuredOf(k); m[side]=true; if(!(m.left&&m.right)){ rerender(); return; } }
+      markDone(k);
+    },wrap);
+    // Correcting a saved workout: a set can be removed, or one added and recorded.
+    on('[data-delset]','click',function(e){ r.sets.splice(+e.currentTarget.dataset.delset,1); rerender(); },wrap);
+    on('[data-addset]','click',function(){ r.sets.push(Program.bilateral(b.dose)?{left:null,right:null,done:false}:{value:null,done:false}); rerender(); },wrap);
+    on('[data-saveedit]','click',function(){ saveEditedWorkout(); },wrap);
+    on('[data-emomall]','click',function(){ UI.emomAll=true; rerender(); },wrap);
+    on('[data-emomnow]','click',function(){ UI.emomAll=false; rerender(); },wrap);
     on('[data-useplan]','click',function(){ for(var k=0;k<r.plan.minutes;k++) r.minutes.push(r.plan.reps); delete r.plan; rerender(); },wrap);
     // a new minute starts from the one before it
     on('[data-addmin]','click',function(){ r.minutes.push(r.minutes.length?r.minutes[r.minutes.length-1]:((b.perMinute&&b.perMinute.min)||1)); rerender(); },wrap);
@@ -4849,8 +4949,19 @@
     on('[data-roundrest]','click',function(){ startRest(b.restBetweenRoundsSec,{label:'Rest between rounds'}); },wrap);
     // EMOM / AMRAP clock: a helper only. It beeps each new minute (EMOM) and at
     // the end; what the athlete logs is what counts.
+    // An EMOM's screen follows its clock: the countdown, then each new minute,
+    // then the end redraw it (the minute, its exercise and its reps); in between
+    // only the clock face changes.
     function paintClock(){
       var el=document.getElementById('fpclock'); if(!el||UI.screen!=='prun') return;
+      if(b.kind==='emom'&&clock&&clock.block===UI.prun.cursor){
+        var key=emomFinished(b,clock)?'end':clock.countdown>0?'cd':'m'+Math.floor(clock.elapsed/60);
+        if(clock.painted!==key){
+          emomReach(b,r); saveRun();
+          var ae=document.activeElement, typing=ae&&ae.tagName==='INPUT'&&app.contains(ae);
+          if(!typing){ clock.painted=key; renderProgramRun({keepScroll:true}); return; }   // while a number is being typed, the redraw waits for it
+        }
+      }
       el.innerHTML=clockHtml(b,r);
       var btn=el.querySelector('[data-clock]'); if(btn) btn.onclick=toggleClock;
     }
@@ -4858,6 +4969,8 @@
       if(clock&&clock.block===UI.prun.cursor) clock.running=!clock.running;
       else {
         stopClock();
+        UI.emomAll=false;
+        if(b.kind==='emom'&&!r.minutes.length&&!r.plan&&emomBase(b)) r.plan=emomBase(b);
         // An EMOM starts with a 5-second countdown, once, before minute 1: a tick
         // on 5, 4, 3, 2 and 1, then the usual new-minute beep, and minute 1
         // begins at the EMOM's own 0:00. From then on the minutes run on as
@@ -4887,21 +5000,105 @@
       paintClock();
     }
     paintClock();
-    on('[data-prev]','click',function(){ stopTimer(); stopClock(); UI.prun.cursor--; rerender(); },wrap);
-    on('[data-next]','click',function(){ stopTimer(); stopClock(); UI.prun.cursor++; rerender(); },wrap);
-    on('[data-skip]','click',function(){ r.skipped=!r.skipped; rerender(); },wrap);
-    on('[data-exitrun]','click',function(){ stopTimer(); stopClock(); saveRun(); UI.prun=null; setScreen('path'); },wrap);
+    on('[data-prev]','click',function(){ stopTimer(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor--; rerender(); },wrap);
+    on('[data-next]','click',function(){ stopTimer(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor++; rerender(); },wrap);
+    on('[data-skip]','click',function(){ stopHold(); if(clock&&clock.block===UI.prun.cursor) stopClock(); r.skipped=!r.skipped; rerender(); },wrap);
+    on('[data-exitrun]','click',function(){
+      if(UI.prun.edit) return cancelEditedWorkout();
+      stopTimer(); stopClock(); stopHold(); saveRun(); UI.prun=null; setScreen('path');
+    },wrap);
     on('[data-finishrun]','click',function(){ finishProgramRun(); },wrap);
+  }
+  // Finishing with planned sets not recorded asks first, and assumes nothing:
+  // "Finish anyway" saves exactly what was recorded (a set left open is not a
+  // result), and the workout can be corrected later from History.
+  function unrecordedLines(w,run){
+    var out=[];
+    w.blocks.forEach(function(b,i){
+      var r=run.blocks[i]||{}, name=blockName(b,r.variant);
+      if(r.skipped){ out.push([name,'skipped']); return; }
+      if(b.kind==='exercise'){
+        var sets=r.sets||[], done=sets.filter(function(s){ return s.done; }).length;
+        if(done<sets.length) out.push([name,done+' of '+sets.length+' '+(b.setsLabel||'sets')+' recorded']);
+      } else if(b.kind==='emom'){
+        var n=(r.minutes||[]).filter(function(v){ return v!=null&&v!==''; }).length, need=b.minutes&&b.minutes.min;
+        if(!n) out.push([name,'no minutes recorded']); else if(need&&n<need) out.push([name,n+' of '+need+' minutes recorded']);
+      } else if(Program.blockOutcome(b,r)==='not-done') out.push([name,'no result']);
+    });
+    return out;
   }
   function finishProgramRun(){
     var pkg=getPkg(), run=UI.prun, w=pkg.workouts[run.workoutId];
-    var sum=Program.runSummary(w,run);
-    if(sum.notDone&&!confirm(sum.notDone+' exercise'+(sum.notDone>1?'s have':' has')+' no result. Finish the workout anyway? What you logged is kept as it is.')) return;
-    stopTimer(); stopClock();
+    // The EMOM / AMRAP clock waits while the question is open, so nothing is
+    // logged behind it; going back to the workout lets it run on.
+    var held=clock&&clock.running?clock:null;
+    if(held){ held.running=false; renderProgramRun({keepScroll:true}); }
+    var lines=unrecordedLines(w,run);
+    if(!lines.length) return saveProgramRun();
+    var resume=function(){ if(held&&clock===held&&UI.prun===run){ held.running=true; renderProgramRun({keepScroll:true}); } };
+    showSheet('<div class="grip"></div><h2>There are planned sets that were not recorded.</h2>'+
+      '<div class="fp-box fp-unrec">'+lines.map(function(l){ return '<div class="fp-li">'+esc(l[0])+'<span>'+esc(l[1])+'</span></div>'; }).join('')+'</div>'+
+      '<p class="small muted">Finish anyway saves exactly what you recorded: nothing is filled in for you. You can correct the workout later from History.</p>'+
+      '<button class="btn primary" data-finishback>Return to workout</button><button class="btn ghost" data-finishanyway>Finish anyway</button>',function(sheet){
+      on('[data-finishback]','click',function(){ closeSheet(); resume(); },sheet);
+      on('[data-finishanyway]','click',function(){ closeSheet(); saveProgramRun(); },sheet);
+    },resume);
+  }
+  function saveProgramRun(){
+    var pkg=getPkg(), run=UI.prun, w=pkg.workouts[run.workoutId];
+    stopTimer(); stopClock(); stopHold();
     var s=progAdd(Program.completionEvent(pkg,run.workoutId,run));
     UI.prun=null; Store.del(RUN_KEY);
+    UI.psummaryEdited=null;
     UI.psummary=s.events[s.events.length-1]; setScreen('psummary'); // the stored record, with its id
     sheetQueue([{add:Program.sheetRows(pkg,UI.psummary)}]);
+  }
+
+  // ---- correcting a saved workout ---------------------------------------------
+  // The record is corrected in place (a 'workout_edited' event, program.js): same
+  // workout, same date, its prescription untouched. The draft is the record's
+  // results, set by set, in the workout screen.
+  function editBlocks(w,ev){
+    return w.blocks.map(function(b,i){
+      var r=JSON.parse(JSON.stringify((ev.result||[])[i]||{variant:'easy',skipped:true,note:''}));
+      if(!r.variant) r.variant='easy';
+      if(b.kind==='exercise'){
+        if(!Array.isArray(r.sets)){ r.sets=[]; for(var q=0;q<(b.sets||1);q++) r.sets.push(Program.bilateral(b.dose)?{left:null,right:null,done:false}:{value:null,done:false}); }
+        r.sets.forEach(function(s){ if(s.done===undefined) s.done=true; });   // a set from the athlete's own log stands as recorded
+      }
+      if(b.kind==='emom'&&!Array.isArray(r.minutes)) r.minutes=[];
+      if(b.kind==='circuit'&&!Array.isArray(r.items)) r.items=b.items.map(function(){ return null; });
+      return r;
+    });
+  }
+  function draftText(blocks){ return JSON.stringify(blocks,function(k,v){ return k==='_k'?undefined:v; }); }
+  function startEditWorkout(ev,back){
+    var pkg=getPkg(), w=pkg&&pkg.workouts[ev.workoutId]; if(!w||!ev.result) return;
+    stopTimer(); stopClock(); stopHold(); closeSheet();
+    var blocks=editBlocks(w,ev), orig=draftText(blocks);
+    blocks.forEach(function(r){ (r.sets||[]).forEach(function(s,k){ s._k=k; }); });   // each set's place in the saved record
+    UI.prun={ edit:{ eventId:ev.id, orig:orig, date:ev.dateUnknown?'your log':fmtDate(ev.finishedAt||ev.at), back:back }, workoutId:ev.workoutId, cursor:0, blocks:blocks };
+    UI.emomAll=false; UI.screen='prun'; renderProgramRun();
+  }
+  function cancelEditedWorkout(){
+    var run=UI.prun;
+    if(draftText(run.blocks)!==run.edit.orig&&!confirm('Discard your changes to this workout?')) return;
+    UI.prun=null; run.edit.back();
+  }
+  function saveEditedWorkout(){
+    var run=UI.prun, pkg=getPkg(), st=progState(), back=run.edit.back;
+    var cur=Program.ofType(st,'workout_completed').filter(function(e){ return e.id===run.edit.eventId; })[0];
+    if(!cur){ UI.prun=null; toast('That workout is no longer in your history.'); return setScreen('path'); }
+    if(draftText(run.blocks)===run.edit.orig){ UI.prun=null; toast('No changes.'); return back(); }
+    var ev=Program.editEvent(st,cur.id,run.blocks);
+    if(ev.voids.length){
+      var doms=Program.trainingEvidence(st).filter(function(x){ return Program.evidenceCounts(x)&&ev.voids.indexOf(x.eventId)>=0; }).map(function(x){ return domainOf(x.test).id; });
+      if(!confirm('A set you confirmed'+(doms.length?' for '+doms.join(', '):'')+' is no longer the same set after this change, so that confirmation stops counting. You can confirm the set again afterwards.\n\nSave the changes?')) return;
+    }
+    progAdd(ev); checkFoundationPass();
+    var upd=Program.ofType(progState(),'workout_completed').filter(function(e){ return e.id===cur.id; })[0];
+    if(cur.source==='app') sheetQueue([{del:cur.id},{add:Program.sheetRows(pkg,upd)}]);   // the sheet's rows of it are replaced
+    UI.prun=null; UI.psummary=upd; UI.psummaryEdited={back:back}; setScreen('psummary');
   }
   function resultVals(b,r){ return Program.resultVals(b,r); }
   // What a workout record holds, block by block: the exercise done, every set
@@ -4919,9 +5116,11 @@
     var w=pkg.workouts[ev.workoutId];
     showSheet('<div class="grip"></div><div class="fp-k">'+esc(ev.source==='imported'?'From your log':ev.dateUnknown?'':fmtDate(ev.finishedAt||ev.at))+'</div><h2>'+esc('Phase '+w.phase+' · Week '+w.week+' · '+(w.optional?'Legs':shortTitle(w)))+'</h2>'+
       (ev.source==='reported'?'<p class="small muted">Reported before this app — no set data.</p>':'<div class="fp-box">'+resultLines(w,ev)+'</div>')+
-      (ev.note?'<p class="small muted">'+esc(ev.note)+'</p>':'')+'<button class="btn ghost" data-close>Close</button>'+
+      (ev.note?'<p class="small muted">'+esc(ev.note)+'</p>':'')+(ev.editedAt?'<p class="tiny muted">Edited '+esc(fmtDate(ev.editedAt))+'</p>':'')+
+      (ev.source!=='reported'&&ev.result?'<button class="btn ghost" data-histedit>Edit workout</button>':'')+'<button class="btn ghost" data-close>Close</button>'+
       '<button class="btn danger fp-histdel" data-histdel>Delete this workout</button>',function(sheet){
       on('[data-close]','click',closeSheet,sheet);
+      on('[data-histedit]','click',function(){ var from=UI.screen; startEditWorkout(ev,function(){ setScreen(from); }); },sheet);
       on('[data-histdel]','click',function(){ deleteProgramWorkout(ev,function(){ closeSheet(); refreshHistoryScreen(); }); },sheet);
     });
   }
@@ -4933,7 +5132,7 @@
     var st=progState(), rest=Program.completions(st,ev.workoutId).filter(function(e){ return e.id!==ev.id; });
     var marks=ev.source==='reported'?[]:rest.filter(function(e){ return e.source==='reported'; });
     var others=rest.length-marks.length;
-    var counted=Program.trainingEvidence(st).filter(function(r){ return r.valid&&r.workoutEventId===ev.id; }).map(function(r){ return domainOf(r.test).id; });
+    var counted=Program.trainingEvidence(st).filter(function(r){ return Program.evidenceCounts(r)&&r.workoutEventId===ev.id; }).map(function(r){ return domainOf(r.test).id; });
     if(!confirm('Delete this workout from your history? This cannot be undone.\n\n'+
       (others?'The workout stays done on the Path: another record of it remains.':'It goes back to not done on the Path.')+
       (counted.length?'\nThe set it gave for '+counted.join(', ')+' stops counting.':''))) return;
@@ -4950,14 +5149,15 @@
     // answers already given for it.
     var cands=Program.trainingCandidates(st,{workoutEventId:ev.id,tests:Program.evidenceWanted(st)});
     var answers=Program.ofType(st,'evidence_confirmed').filter(function(c){ return c.workoutEventId===ev.id; });
-    var html='<div class="fp-wh" style="text-align:center;padding-top:18px"><div class="fp-k">Workout saved</div><h1>'+esc(w.optional?'Legs':shortTitle(w))+'</h1><div class="small muted">Phase '+w.phase+' · Week '+w.week+'</div></div>'+
+    var edited=UI.psummaryEdited;
+    var html='<div class="fp-wh" style="text-align:center;padding-top:18px"><div class="fp-k">'+(edited?'Workout updated':'Workout saved')+'</div><h1>'+esc(w.optional?'Legs':shortTitle(w))+'</h1><div class="small muted">Phase '+w.phase+' · Week '+w.week+'</div></div>'+
       '<div class="fp-box">'+lines+'</div>'+
       (Program.summaryOf(pkg,ev).below?'<p class="small muted">Results below the prescription are kept exactly as logged. Nothing is reset, and the program carries on as written.</p>':'')+
       (cands.length||answers.length?'<div class="fp-box fp-evbox"><div class="fp-k">Foundation Exit</div>'+answers.map(function(c){ return answerHtml(st,c); }).join('')+cands.map(function(c,k){ return candHtml(c,k,false); }).join('')+'</div>':'')+
       '<p class="small"><b>Next on your path:</b> '+esc(v.current?nodeLabel(pkg,v.current):'—')+'</p>'+
-      '<button class="btn primary" data-backpath>Back to the Path</button>';
+      '<button class="btn primary" data-backpath>'+(edited?'Done':'Back to the Path')+'</button>';
     app.innerHTML=''; var wrap=h('<div class="scr">'+html+'</div>'); app.appendChild(wrap); window.scrollTo(0,0);
-    on('[data-backpath]','click',function(){ UI.psummary=null; setScreen('path'); },wrap);
+    on('[data-backpath]','click',function(){ UI.psummary=null; UI.psummaryEdited=null; if(edited&&edited.back) edited.back(); else setScreen('path'); },wrap);
     on('[data-evset]','click',function(e){ confirmSetSheet(cands[+e.currentTarget.dataset.evset],renderProgramSummary); },wrap);
   }
 
@@ -5046,7 +5246,8 @@
     var w=Program.ofType(st,'workout_completed').filter(function(e){ return e.id===c.workoutEventId; })[0];
     var s=Program.performedSets(w).filter(function(x){ return x.block===c.block&&x.index===c.index; })[0];
     var what=s?esc(s.exercise)+' · '+s.value+' reps · '+esc(setLabel(s)):'';
-    return '<div class="fp-ans '+(ev&&ev.valid?'ok':'')+'">'+what+'<div class="small">'+(ev&&ev.valid?'✓ Counts for '+d.id:ev?'Not counted: not every condition was confirmed':'Not counted: not the same test as '+d.id)+'</div></div>';
+    var ok=Program.evidenceCounts(ev);
+    return '<div class="fp-ans '+(ok?'ok':'')+'">'+what+'<div class="small">'+(ok?'✓ Counts for '+d.id:ev&&ev.valid?'Not counted: below the '+d.id+' standard ('+d.pass+')':ev?'Not counted: not every condition was confirmed':'Not counted: not the same test as '+d.id)+'</div></div>';
   }
   function confirmSetSheet(c,after){
     var T=Program.TESTS[c.test], d=domainOf(c.test);
@@ -5273,7 +5474,7 @@
       .concat(Program.ofType(st,'deload_skipped').filter(function(e){ return !deloadsDone[e.nodeId]; }));
     var items=all.filter(function(e){ return e.source!=='reported'||!withData[e.workoutId]; }).concat(Program.ofType(st,'deload_completed')).concat(skips)
       .sort(function(a,b){ return when(a)<when(b)?1:when(a)>when(b)?-1:order[b.id]-order[a.id]; });
-    var counted=Program.trainingEvidence(st).filter(function(r){ return r.valid; });
+    var counted=Program.trainingEvidence(st).filter(function(r){ return Program.evidenceCounts(r); });
     var mts=Program.maxTestHistory(st).slice().reverse();
     var rows=items.map(function(e){
       if(e.type==='workout_skipped'||e.type==='deload_skipped'){
@@ -5286,7 +5487,7 @@
       var t=p.title||w.title||e.workoutId; var s=Program.summaryOf(pkg,e);
       var ev=counted.filter(function(r){ return r.workoutEventId===e.id; }).map(function(r){ return domainOf(r.test).id; });
       return '<div class="hist-item fp-histev" data-histev="'+esc(e.id)+'"><div class="hist-h"><span class="hist-date">'+esc(e.dateUnknown?'Log':fmtDate(when(e)))+'</span><span class="hist-nm">'+esc('Phase '+(p.phase||w.phase)+' · Week '+(p.week||w.week)+' · '+t)+'</span></div>'+
-        '<div class="small muted">'+(e.source==='reported'?'Reported before this app (no set data)':(e.source==='imported'?'From your log · ':'')+(s?s.met+' in range · '+(s.above?s.above+' above · ':'')+s.below+' below · '+(s.done||0)+' logged · '+s.notDone+' no result':''))+(ev.length?' · counts for '+esc(ev.join(', ')):'')+'</div></div>'; }).join('');
+        '<div class="small muted">'+(e.source==='reported'?'Reported before this app (no set data)':(e.source==='imported'?'From your log · ':'')+(s?s.met+' in range · '+(s.above?s.above+' above · ':'')+s.below+' below · '+(s.done||0)+' logged · '+s.notDone+' no result':''))+(ev.length?' · counts for '+esc(ev.join(', ')):'')+(e.editedAt?' · edited':'')+'</div></div>'; }).join('');
     var mrows=mts.map(function(e){ return '<div class="hist-item"><div class="hist-h"><span class="hist-date">'+esc(fmtDate(e.date||e.at))+'</span><span class="hist-nm">Max Test</span></div><div class="small muted">'+(e.results||[]).map(function(r){ return esc(r.family)+': '+(r.notTested?'—':esc(r.variant)+' '+esc(r.value)); }).join(' · ')+'</div></div>'; }).join('');
     return '<div class="section">Foundation Path</div>'+(rows||'<p class="small muted">No program workouts yet.</p>')+(mrows?'<div class="section">Max Tests</div>'+mrows:'');
   }
