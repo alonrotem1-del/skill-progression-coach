@@ -3363,26 +3363,50 @@
   // the rest completes naturally OR is skipped; `opts.onToggle`/`opts.onAdd30`
   // let a caller mirror Pause/Resume/+30s into its own persisted state
   // without this shared timer having to know who's using it.
+  // The time left is read from the clock (an end time), never counted down tick
+  // by tick: a phone that locks, or another app in front, stops the ticks but
+  // not the rest, and the screen is right again the moment the app is back.
+  // `opts.endAt` (a running rest) / `opts.remMs` (a paused one) put a rest that
+  // is already under way back on screen. Time that passed while the app was
+  // asleep plays no catch-up ticks, and a rest found over only on return is
+  // shown over without its sound; it completes once either way.
   function startRest(secs,opts){
     opts=opts||{};
     stopTimer();
     var el=document.getElementById('rest'); if(!el)return;
-    UI.timerPaused=!!opts.paused; UI.timerLeft=secs;
+    UI.timerPaused=!!opts.paused;
+    if(UI.timerPaused) UI.timerRemMs=opts.remMs!=null?opts.remMs:secs*1000;
+    else UI.timerRemMs=(opts.endAt!=null?opts.endAt:Date.now()+secs*1000)-Date.now();
+    UI.timerEnd=Date.now()+UI.timerRemMs;
+    UI.timerLeft=leftNow();
+    if(UI.timerLeft<=0&&!UI.timerPaused){ finish(Date.now()-UI.timerEnd>1500); return; }
     render();
-    UI.timer=setInterval(function(){
-      if(UI.timerPaused) return;
-      UI.timerLeft--;
-      if(UI.timerLeft<=3&&UI.timerLeft>0&&settings().timer.countdown) playCountdownTick();
-      if(UI.timerLeft<=0){
-        stopTimer();
-        if(settings().timer.sound) playBeep();
-        if(settings().timer.vibrate) vibrate([100,50,100,50,200]);
-        el.innerHTML='<div class="timer"><div class="muted small">Rest complete!</div><div class="t ready-pulse">GO</div></div>';
-        if(opts.onDone) opts.onDone();
-        return;
-      }
+    var gen={}; UI.timerGen=gen; UI.timerTick=tick; UI.timerArm=arm; arm();
+    // The 1-second tick falls on the end time's own seconds, so the display, the
+    // 3-2-1 and the end come on time when a rest is put back on screen part-way
+    // through a second (a redraw) or resumed.
+    function arm(){
+      if(UI.timer) clearInterval(UI.timer);
+      var ms=UI.timerPaused?0:((UI.timerEnd-Date.now())%1000+1000)%1000;
+      UI.timer=setTimeout(function(){ if(UI.timerGen!==gen) return; UI.timer=setInterval(tick,1000); tick(); },ms);
+    }
+    function leftNow(){ return Math.max(0,Math.ceil((UI.timerPaused?UI.timerRemMs:UI.timerEnd-Date.now())/1000)); }
+    function tick(){
+      if(UI.timerGen!==gen||UI.timerPaused) return;
+      var left=leftNow(); if(left===UI.timerLeft&&left>0) return;   // the same second: nothing to draw or play (a rest at 0 still completes)
+      var late=UI.timerLeft-left>1;                          // several seconds at once: the app was asleep
+      UI.timerLeft=left;
+      if(left<=3&&left>0&&!late&&settings().timer.countdown) playCountdownTick();
+      if(left<=0){ finish(Date.now()-UI.timerEnd>1500); return; }
       render();
-    },1000);
+    }
+    function finish(quiet){
+      stopTimer();   // first, so a rest can only complete once
+      if(!quiet&&settings().timer.sound) playBeep();
+      if(!quiet&&settings().timer.vibrate) vibrate([100,50,100,50,200]);
+      el.innerHTML='<div class="timer"><div class="muted small">Rest complete!</div><div class="t ready-pulse">GO</div></div>';
+      if(opts.onDone) opts.onDone();
+    }
     function render(){
       el.innerHTML='<div class="timer"><div class="muted small">'+esc(opts.label||'Rest')+'</div><div class="t">'+fmt(UI.timerLeft)+'</div>'+
         '<div class="timer-btns">'+
@@ -3398,18 +3422,29 @@
     var addBtn=el.querySelector('[data-t30]');
     var skipBtn=el.querySelector('[data-tskip]');
     if(pauseBtn) pauseBtn.onclick=function(){
+      // pausing keeps what was left (and shows it); resuming sets a new end time
+      // from it, with the tick in step with it again
+      if(UI.timerPaused) UI.timerEnd=Date.now()+UI.timerRemMs; else UI.timerRemMs=Math.max(0,UI.timerEnd-Date.now());
       UI.timerPaused=!UI.timerPaused;
+      if(UI.timerPaused){ UI.timerLeft=Math.ceil(UI.timerRemMs/1000); var tp=el.querySelector('.t'); if(tp) tp.textContent=fmt(UI.timerLeft); }
+      else if(UI.timerArm) UI.timerArm();
       pauseBtn.textContent=UI.timerPaused?'Resume':'Pause';
       if(opts.onToggle) opts.onToggle(UI.timerPaused);
     };
     if(addBtn) addBtn.onclick=function(){
-      UI.timerLeft+=30;
+      UI.timerLeft+=30; UI.timerEnd+=30000; UI.timerRemMs+=30000;
       var t=el.querySelector('.t'); if(t) t.textContent=fmt(UI.timerLeft);
       if(opts.onAdd30) opts.onAdd30();
     };
     if(skipBtn) skipBtn.onclick=function(){stopTimer();el.innerHTML='';if(opts.onDone) opts.onDone();};
   }
-  function stopTimer(){ if(UI.timer){clearInterval(UI.timer);UI.timer=null;} }
+  function stopTimer(){ if(UI.timer){clearInterval(UI.timer);UI.timer=null;} UI.timerTick=null; UI.timerArm=null; UI.timerGen=null; }
+  // Back from the background (another app, a locked screen): the rest and the
+  // EMOM / AMRAP clock are brought up to the real time at once.
+  function catchUpTimers(){ if(document.visibilityState==='hidden') return; if(UI.timerTick) UI.timerTick(); if(clock&&clock.tick) clock.tick(); }
+  document.addEventListener('visibilitychange',catchUpTimers);
+  window.addEventListener('pageshow',catchUpTimers);
+  window.addEventListener('focus',catchUpTimers);
   function fmt(s){if(s<0)s=0;var m=Math.floor(s/60),ss=s%60;return m+':'+(ss<10?'0':'')+ss;}
 
   function collectExResults(w){
@@ -4670,6 +4705,28 @@
 
   var clock=null;
   function stopClock(){ if(clock){ clearInterval(clock.t); clock=null; } }
+  // The EMOM / AMRAP clock keeps the time it has run as a sum of real time
+  // (ms banked at each pause, plus the time since it last started), so a locked
+  // screen or another app in front never puts it behind; pausing stops it.
+  function clockMs(c){ return c.ms+(c.running?Date.now()-c.since:0); }
+  function runClock(c,on){ if(!c||c.running===on) return; if(on) c.since=Date.now(); else c.ms=clockMs(c); c.running=on; }
+  // The rest after a set belongs to the workout in progress: it is kept with it,
+  // by its end time, and put back on screen whenever the runner is drawn — a
+  // redraw, a refresh, or the phone closing the app in the background does not
+  // lose it. One rest at a time, for the exercise on screen.
+  function runRest(secs,label){
+    var run=UI.prun; if(!run||run.edit||!secs) return;
+    run.rest={cursor:run.cursor,secs:secs,endAt:Date.now()+secs*1000,paused:false,remMs:null,label:label||null};
+    saveRun(); showRunRest();
+  }
+  function clearRunRest(){ stopTimer(); if(UI.prun&&UI.prun.rest){ delete UI.prun.rest; saveRun(); } }
+  function showRunRest(){
+    var run=UI.prun, rs=run&&run.rest; if(!rs||run.edit) return;
+    if(rs.cursor!==run.cursor){ delete run.rest; saveRun(); return; }
+    var mirror=function(){ rs.paused=!!UI.timerPaused; rs.remMs=UI.timerRemMs; rs.endAt=UI.timerEnd; saveRun(); };
+    startRest(rs.secs,{endAt:rs.endAt,remMs:rs.remMs,paused:rs.paused,label:rs.label||undefined,onToggle:mirror,onAdd30:mirror,
+      onDone:function(){ if(UI.prun===run&&run.rest===rs){ delete run.rest; saveRun(); } }});
+  }
   // The stopwatch of a time-based set (a hold): it counts up from 0 until Stop,
   // never stopping by itself at the target, and what it measured is the set's
   // seconds. One at a time; leaving the exercise drops it unsaved.
@@ -4700,19 +4757,61 @@
   // its exercise (alternating and cycle EMOMs change it), its target and its reps.
   function emomFocusHtml(b,r,c){
     var cd=c.countdown>0, k=cd?0:Math.floor(c.elapsed/60), Y=emomPlanned(b,r), n=r.minutes.length;
-    var ex=Program.minuteExercise(b,r.variant,k)||blockName(b,r.variant);
-    var target=b.style==='pyramid'?esc(b.rule||''):doseText(b.perMinute);
+    var ex=Program.minuteName(b,r.variant,k), tg=emomTargetAt(b,r,k);
+    var target=b.style==='pyramid'?esc(b.rule||''):tg!=null?tg+' reps <span class="muted small">· prescribed '+doseText(b.perMinute)+'</span>':doseText(b.perMinute);
     var head=(cd?'Up first · ':'')+'Minute '+(k+1)+(Y?(k<Y?' of '+Y:' · past your plan of '+Y):'');
     var body=k<n?'<div class="fp-set done"><span class="fp-sn">Reps</span>'+stepper('m'+k,r.minutes[k])+'</div>':
       cd?'':'<button class="btn ghost" data-addmin>+ Minute '+(n+1)+'</button>';
-    return '<div class="fp-focus" id="fpfocus" data-minute="'+(k+1)+'"><div class="fp-k">'+head+'</div><div class="fp-fx">'+esc(ex)+'</div><div class="fp-pres">Target: '+target+'</div>'+body+'</div>';
+    // last time, the same occurrence of this exercise (a reference, not a target);
+    // a pyramid is compared only with a pyramid, minute by minute
+    var pv=Program.previousMinutes(progState(),{exercise:ex,block:UI.prun.cursor,pyramid:b.style==='pyramid'}), j=0;
+    for(var q=0;q<k;q++) if(Program.exerciseKey(Program.minuteName(b,r.variant,q))===Program.exerciseKey(ex)) j++;
+    var prev=pv?'<div class="fp-prev">Previous: '+(pv.minutes[j]!=null?pv.minutes[j]+' reps':'—')+'</div>':'';
+    return '<div class="fp-focus" id="fpfocus" data-minute="'+(k+1)+'"><div class="fp-k">'+head+'</div><div class="fp-fx">'+esc(ex)+'</div><div class="fp-pres">Target: '+target+'</div>'+prev+body+'</div>';
   }
-  // A minute the clock has reached is logged at the planned reps, ready to be
-  // corrected; minutes not reached are not logged. Nothing past the plan.
+  // The athlete's target for each exercise of an EMOM (reps each minute), kept
+  // by exercise: an EMOM that alternates two exercises has a target for each,
+  // and changing one leaves the other. Read in order: the target set for that
+  // exercise, else the one number of a plan saved before targets were per
+  // exercise, else the bottom of the prescribed range. The prescription and
+  // what was done each minute (r.minutes) are kept apart from it.
+  function emomTarget(b,r,x){
+    var base=emomBase(b); if(!base) return null;
+    var t=r.targets&&r.targets[Program.exerciseKey(x)];
+    if(t!=null) return t;
+    if(r.plan&&r.plan.reps!=null) return r.plan.reps;
+    // a run begun before targets were kept: the number logged most often for that
+    // exercise (the plan it was started with, not one minute corrected since)
+    var n={}, best=null;
+    for(var k=0;k<(r.minutes||[]).length;k++){
+      var v=r.minutes[k]; if(v==null||v===''||Program.exerciseKey(Program.minuteName(b,r.variant,k))!==Program.exerciseKey(x)) continue;
+      n[v]=(n[v]||0)+1; if(best==null||n[v]>n[best]) best=v;
+    }
+    if(best!=null) return +best;
+    return base.reps;
+  }
+  function emomTargetAt(b,r,k){ return emomTarget(b,r,Program.minuteName(b,r.variant,k)); }
+  function keepTargets(b,r){
+    var cur={}; Program.emomExercises(b,r.variant).forEach(function(x){ cur[Program.exerciseKey(x)]=emomTarget(b,r,x); });
+    r.targets=Object.assign(r.targets||{},cur); return r.targets;
+  }
+  // A minute the clock has reached is logged at its exercise's target, ready to
+  // be corrected; minutes not reached are not logged. Nothing past the plan.
   function emomReach(b,r){
-    var base=emomBase(b); if(!base||r.skipped||!clock||clock.countdown>0||emomFinished(b,clock)) return;
-    var k=Math.floor(clock.elapsed/60), Y=emomPlanned(b,r)||0, reps=r.plan?r.plan.reps:base.reps;
-    while(r.minutes.length<=k&&r.minutes.length<Y) r.minutes.push(reps);
+    var base=emomBase(b); if(!base||r.skipped||!clock||clock.countdown>0) return;
+    var T=emomTotal(b), k=Math.floor(clock.elapsed/60), Y=emomPlanned(b,r)||0;
+    // At the end, only minutes the clock went past while the app was asleep are
+    // logged: once the last minute was reached on screen, a minute the athlete
+    // removed stays removed.
+    if(T&&k>=T){ k=T-1; if(clock.reached===k) return; }
+    while(r.minutes.length<=k&&r.minutes.length<Y) r.minutes.push(emomTargetAt(b,r,r.minutes.length));
+    clock.reached=k;
+  }
+  // What the athlete did last time on this set, as a small reference line.
+  function prevText(p,bil,unit){
+    if(!p) return '—';
+    var v=bil?'L '+(p.left==null?'—':p.left)+' · R '+(p.right==null?'—':p.right):String(p.value);
+    return (p.load?Program.loadText(p.load)+' × ':'')+v+(unit==='sec'?' sec':'');
   }
   function stepper(attr,val,step){ return '<div class="stepper"><button data-dec="'+attr+'">−</button><span class="num" data-typed="'+attr+'">'+(val==null||val===''?'—':val)+'</span><button data-inc="'+attr+'">+</button></div>'; }
   function outcomeChip(o){ return o==='met'?'<span class="fp-chip ok">in range</span>':o==='above'?'<span class="fp-chip above">above</span>':o==='below'?'<span class="fp-chip below">below</span>':o==='done'?'<span class="fp-chip ok">logged</span>':''; }
@@ -4738,17 +4837,22 @@
     }
     html+='<h2>'+esc(blockName(b,r.variant))+'</h2><div class="fp-pres">'+blockPrescription(b)+'</div>'+(b.kind==='emom'?emomPlan(b):'');
     if(b.kind==='exercise'){
-      var bil=Program.bilateral(b.dose), withLoad=loadShown(b,r);
-      // A time-based set (seconds) has a stopwatch, on the next set to do.
+      var bil=Program.bilateral(b.dose), withLoad=loadShown(b,r), exName=blockName(b,r.variant);
+      // A hold (a seconds dose held still) has a stopwatch, on the next set to do;
+      // an exercise done for a time while moving has not (program.js isHold).
       var swAt=-1;
-      if(!ed&&!r.skipped&&Program.timeBased(b.dose)) for(var q=0;q<r.sets.length;q++) if(!r.sets[q].done){ swAt=q; break; }
+      if(!ed&&!r.skipped&&Program.isHold(exName,b.dose)) for(var q=0;q<r.sets.length;q++) if(!r.sets[q].done){ swAt=q; break; }
+      // Last time's sets of the same exercise, measured the same way, set by set
+      // (none when it was never done before; a dash for a set it did not have).
+      var prev=ed?null:Program.previousSets(progState(),{exercise:exName,unit:b.dose.unit,per:b.dose.per,sets:r.sets.length,block:i},{pkg:pkg});
       r.sets.forEach(function(s,k){
         var o=Program.setOutcome(b.dose,s);
         html+='<div class="fp-set'+(s.done?' done':'')+'"><span class="fp-sn">'+(b.setsLabel==='rounds'?'Round ':'Set ')+(k+1)+'</span>'+
           (withLoad?'<span class="fp-lr fp-load">'+stepper('s'+k+'W',s.load?s.load.value:null)+' '+Program.LOAD_UNIT+'</span>':'')+
           (bil?'<span class="fp-lr">L '+stepper('s'+k+'L',s.left)+'</span><span class="fp-lr">R '+stepper('s'+k+'R',s.right)+'</span>':stepper('s'+k,s.value))+
           (s.done?outcomeChip(o):'<button class="btn sm primary" data-setdone="'+k+'">Done</button>')+
-          (ed?'<button class="fp-del" data-delset="'+k+'" aria-label="Remove '+(b.setsLabel==='rounds'?'round ':'set ')+(k+1)+'">×</button>':'')+'</div>';
+          (ed?'<button class="fp-del" data-delset="'+k+'" aria-label="Remove '+(b.setsLabel==='rounds'?'round ':'set ')+(k+1)+'">×</button>':'')+
+          (prev?'<div class="fp-prev" data-lastset="'+k+'">Previous: '+esc(prevText(prev.sets[k],bil,b.dose.unit))+'</div>':'')+'</div>';
         if(k===swAt) html+=stopwatchHtml(b,k,bil);
       });
       if(ed) html+='<button class="btn ghost sm fp-addset" data-addset>+ Add '+(b.setsLabel==='rounds'?'round':'set')+'</button>';
@@ -4761,18 +4865,19 @@
         html+=emomFocusHtml(b,r,c)+'<button class="link small fp-allmin" data-emomall>View all minutes</button>';
       } else {
         var now=c&&!fin&&c.countdown<=0?Math.floor(c.elapsed/60):-1;
-        // Start from a base — how many minutes and how many reps each, from the
-        // prescription — then correct any minute that went differently.
-        if(!mins.length&&emomBase(b)&&!ed){
-          var pl=r.plan||(r.plan=emomBase(b));
+        // Start from a base — how many minutes, and how many reps each minute for
+        // each of its exercises, from the prescription — then correct any minute
+        // that went differently. (Not while the clock already runs.)
+        if(!mins.length&&emomBase(b)&&!ed&&!c){
+          var pl=r.plan||(r.plan=emomBase(b)), exs=Program.emomExercises(b,r.variant);
           html+='<div class="fp-box fp-plan"><div class="fp-k">Your plan for this EMOM</div>'+
             '<div class="fp-set"><span class="fp-sn fp-wide">Minutes (sets)</span>'+stepper('pm',pl.minutes)+'</div>'+
-            '<div class="fp-set"><span class="fp-sn fp-wide">Reps each minute</span>'+stepper('pr',pl.reps)+'</div>'+
-            '<button class="btn primary" data-useplan>Start: '+pl.minutes+' × '+pl.reps+'</button>'+
+            exs.map(function(x,j){ return '<div class="fp-set" data-target="'+esc(Program.exerciseKey(x))+'"><span class="fp-sn fp-wide">'+(exs.length>1?esc(x)+' · reps each minute':'Reps each minute')+'</span>'+stepper('pr'+(j||''),emomTarget(b,r,x))+'</div>'; }).join('')+
+            '<button class="btn primary" data-useplan>Start: '+pl.minutes+' × '+exs.map(function(x){ return emomTarget(b,r,x); }).join(' / ')+'</button>'+
             '<p class="tiny muted">You can change any minute afterwards.</p></div>';
         }
         mins.forEach(function(v,k){ var lab=b.style==='alternating'||b.style==='cycle'?(Program.minuteExercise(b,r.variant,k)||''):''; html+='<div class="fp-set done'+(k===now?' now':'')+'"><span class="fp-sn">Min '+(k+1)+'</span>'+(lab?'<span class="fp-ml">'+esc(lab)+'</span>':'')+stepper('m'+k,v)+'</div>'; });
-        if(mins.length||!emomBase(b)||ed) html+='<div class="fp-opts"><button class="btn ghost" data-addmin>+ Minute '+(mins.length+1)+'</button>'+(mins.length?'<button class="btn ghost" data-delmin>Remove minute '+mins.length+'</button>':'')+'</div>';
+        if(mins.length||!emomBase(b)||ed||c) html+='<div class="fp-opts"><button class="btn ghost" data-addmin>+ Minute '+(mins.length+1)+'</button>'+(mins.length?'<button class="btn ghost" data-delmin>Remove minute '+mins.length+'</button>':'')+'</div>';
         if(c&&!fin) html+='<button class="link small fp-allmin" data-emomnow>Back to the current minute</button>';
       }
     } else if(b.kind==='amrap'){
@@ -4800,6 +4905,7 @@
         '<button class="btn ghost" data-skip>'+(r.skipped?'Unskip':'Skip')+'</button><button class="btn primary" data-finishrun>Finish workout</button>')+'</div>';
     app.innerHTML=''; var wrap=h('<div class="scr fp-run">'+html+'</div>'); app.appendChild(wrap); window.scrollTo(0,keepY);
     wireProgramRun(wrap,pkg,w,b,r);
+    showRunRest();   // a rest under way stays on screen through every redraw
   }
   function clockHtml(b,r){
     var total=b.kind==='amrap'?b.minutes*60:((b.minutes&&b.minutes.max)||0)*60;
@@ -4861,10 +4967,10 @@
       if((m=attr.match(/^s(\d+)W$/))){ var cur=r.sets[+m[1]].load, lb=loadBase(+m[1]);
         setLoad(+m[1],cur==null?(lb==null?0:lb):Math.max(0,cur.value+delta*2.5)); }
       else if((m=attr.match(/^s(\d+)([LR])?$/))){ var s=r.sets[+m[1]], key=sideKey(m[2]); s[key]=start(s[key],setBase(+m[1],key)); if(UI.prun.edit) s.done=true; }   // in a correction, a set given a number is a set done
-      else if((m=attr.match(/^m(\d+)$/))) r.minutes[+m[1]]=start(r.minutes[+m[1]],(b.perMinute&&b.perMinute.min)||1);
+      else if((m=attr.match(/^m(\d+)$/))) r.minutes[+m[1]]=start(r.minutes[+m[1]],minuteBase(+m[1]));
       else if((m=attr.match(/^c(\d+)$/))) r.items[+m[1]]=start(r.items[+m[1]],b.items[+m[1]].dose.min||0);
       else if(attr==='pm') r.plan.minutes=Math.max(1,r.plan.minutes+delta);
-      else if(attr==='pr') r.plan.reps=Math.max(0,r.plan.reps+delta);
+      else if((m=attr.match(/^pr(\d*)$/))) setTarget(+m[1]||0,function(v){ return Math.max(0,v+delta); });
       else if(attr==='rounds') r.rounds=start(r.rounds,0);
       else if(attr==='partial') r.partial=start(r.partial,0);
       rerender();
@@ -4877,9 +4983,22 @@
       if((m=attr.match(/^m(\d+)$/))) return r.minutes[+m[1]]=v==null?r.minutes[+m[1]]:v;
       if((m=attr.match(/^c(\d+)$/))) return r.items[+m[1]]=v;
       if(attr==='pm') return r.plan.minutes=v>=1?v:r.plan.minutes;
-      if(attr==='pr') return r.plan.reps=v==null?r.plan.reps:v;
+      if((m=attr.match(/^pr(\d*)$/))) return setTarget(+m[1]||0,function(old){ return v==null?old:v; });
       return r[attr]=v;
     }
+    // One EMOM exercise's target (the j-th of its exercises); the others keep
+    // theirs. The first one is also the plan's number, as before.
+    function setTarget(j,f){
+      var x=Program.emomExercises(b,r.variant)[j]; if(x==null) return null;
+      var t=keepTargets(b,r), key=Program.exerciseKey(x);
+      t[key]=f(emomTarget(b,r,x));
+      if(j===0&&r.plan) r.plan.reps=t[key];
+      return t[key];
+    }
+    // An empty minute starts from its exercise's target.
+    function minuteBase(k){ var t=emomTargetAt(b,r,k); return t!=null?t:((b.perMinute&&b.perMinute.min)||1); }
+    // A typed plan number shows on its Start button at once (no redraw while typing).
+    function paintPlan(){ var btn=wrap.querySelector('[data-useplan]'); if(btn&&r.plan) btn.textContent='Start: '+r.plan.minutes+' × '+Program.emomExercises(b,r.variant).map(function(x){ return emomTarget(b,r,x); }).join(' / '); }
     on('[data-inc]','click',function(e){ adjust(e.currentTarget.dataset.inc,1); },wrap);
     on('[data-dec]','click',function(e){ adjust(e.currentTarget.dataset.dec,-1); },wrap);
     // Tap the number to type it. No redraw here: the tap that closes the keyboard
@@ -4896,7 +5015,7 @@
       }
       field.addEventListener('input',typed);
       field.addEventListener('keydown',function(ev){ if(ev.key==='Enter') field.blur(); });
-      field.addEventListener('blur',function(){ typed(); num.textContent=stood==null?'—':stood; field.replaceWith(num); if(kg) paintLoads(); });
+      field.addEventListener('blur',function(){ typed(); num.textContent=stood==null?'—':stood; field.replaceWith(num); if(kg) paintLoads(); if(/^p[mr]\d*$/.test(attr)) paintPlan(); });
       num.replaceWith(field); field.focus(); field.select();
     },wrap);
     // (a correction keeps the athlete's usual choice for the next workouts as it is)
@@ -4910,9 +5029,10 @@
       if(hold&&hold.cursor===UI.prun.cursor&&hold.set===k){ s[hold.side]=holdSecs(); if(Program.bilateral(b.dose)) measuredOf(k)[hold.side]=true; stopHold(); }
       if(s.load==null&&loadShown(b,r)){ var lb=loadBase(k); if(lb!=null) s.load={value:lb,unit:Program.LOAD_UNIT}; }
       if(Program.bilateral(b.dose)){ if(s.left==null) s.left=setBase(k,'left'); if(s.right==null) s.right=setBase(k,'right'); } else if(s.value==null) s.value=setBase(k,'value');
-      s.done=true; saveRun(); renderProgramRun();
+      s.done=true; if(UI.prun.rest) clearRunRest();   // a new set: the rest before it is over
+      saveRun(); renderProgramRun();
       var more=r.sets.some(function(x){return !x.done;});
-      if(more&&b.restSec&&!UI.prun.edit) startRest(b.restSec);
+      if(more&&b.restSec&&!UI.prun.edit) runRest(b.restSec);
     }
     on('[data-setdone]','click',function(e){ markDone(+e.currentTarget.dataset.setdone); },wrap);
     // The hold's stopwatch: Start counts up from 0 (a rest timer still running
@@ -4922,7 +5042,7 @@
     on('[data-swstart]','click',function(e){
       var k=-1; for(var q=0;q<r.sets.length;q++) if(!r.sets[q].done){ k=q; break; }
       if(k<0) return;
-      stopTimer(); stopHold();
+      clearRunRest(); stopHold();
       hold={cursor:UI.prun.cursor,set:k,side:e.currentTarget.dataset.swstart,start:Date.now(),t:null};
       hold.t=setInterval(function(){ var el=document.querySelector('[data-swtime]'); if(el) el.textContent=swText(holdSecs()); },250);
       rerender();
@@ -4942,11 +5062,12 @@
     on('[data-saveedit]','click',function(){ saveEditedWorkout(); },wrap);
     on('[data-emomall]','click',function(){ UI.emomAll=true; rerender(); },wrap);
     on('[data-emomnow]','click',function(){ UI.emomAll=false; rerender(); },wrap);
-    on('[data-useplan]','click',function(){ for(var k=0;k<r.plan.minutes;k++) r.minutes.push(r.plan.reps); delete r.plan; rerender(); },wrap);
-    // a new minute starts from the one before it
-    on('[data-addmin]','click',function(){ r.minutes.push(r.minutes.length?r.minutes[r.minutes.length-1]:((b.perMinute&&b.perMinute.min)||1)); rerender(); },wrap);
+    // every planned minute at its own exercise's target
+    on('[data-useplan]','click',function(){ keepTargets(b,r); for(var k=0;k<r.plan.minutes;k++) r.minutes.push(emomTargetAt(b,r,k)); delete r.plan; rerender(); },wrap);
+    // a new minute starts from the last minute of the same exercise
+    on('[data-addmin]','click',function(){ var n=r.minutes.length, p=Program.emomPeriod(b); r.minutes.push(n>=p?r.minutes[n-p]:minuteBase(n)); rerender(); },wrap);
     on('[data-delmin]','click',function(){ r.minutes.pop(); rerender(); },wrap);
-    on('[data-roundrest]','click',function(){ startRest(b.restBetweenRoundsSec,{label:'Rest between rounds'}); },wrap);
+    on('[data-roundrest]','click',function(){ runRest(b.restBetweenRoundsSec,'Rest between rounds'); },wrap);
     // EMOM / AMRAP clock: a helper only. It beeps each new minute (EMOM) and at
     // the end; what the athlete logs is what counts.
     // An EMOM's screen follows its clock: the countdown, then each new minute,
@@ -4966,46 +5087,50 @@
       var btn=el.querySelector('[data-clock]'); if(btn) btn.onclick=toggleClock;
     }
     function toggleClock(){
-      if(clock&&clock.block===UI.prun.cursor) clock.running=!clock.running;
+      if(clock&&clock.block===UI.prun.cursor) runClock(clock,!clock.running);
       else {
         stopClock();
         UI.emomAll=false;
         if(b.kind==='emom'&&!r.minutes.length&&!r.plan&&emomBase(b)) r.plan=emomBase(b);
+        if(b.kind==='emom'&&emomBase(b)) keepTargets(b,r);
         // An EMOM starts with a 5-second countdown, once, before minute 1: a tick
         // on 5, 4, 3, 2 and 1, then the usual new-minute beep, and minute 1
         // begins at the EMOM's own 0:00. From then on the minutes run on as
         // before, with no countdown between them. (The AMRAP clock starts at once.)
-        clock={block:UI.prun.cursor,elapsed:0,running:true,t:null,countdown:b.kind==='emom'?5:0};
-        if(clock.countdown&&settings().timer.countdown) playCountdownTick();
-        var total=b.kind==='amrap'?b.minutes*60:((b.minutes&&b.minutes.max)||0)*60;
-        clock.t=setInterval(function(){
-          if(!clock||!clock.running) return;
-          if(clock.countdown>0){
-            clock.countdown--;
-            if(clock.countdown>0){ if(settings().timer.countdown) playCountdownTick(); }
-            else { if(settings().timer.sound) playBeep(); if(settings().timer.vibrate) vibrate([150]); }
-            paintClock();
-            return;
-          }
-          clock.elapsed++;
+        // Where it is is read from the time it has run (clockMs), so it is right
+        // after the app was in the background; the cues of seconds that passed
+        // while it was asleep are not played late, all at once.
+        var lead=b.kind==='emom'?5000:0, total=b.kind==='amrap'?b.minutes*60:((b.minutes&&b.minutes.max)||0)*60;
+        var c=clock={block:UI.prun.cursor,elapsed:0,running:true,t:null,countdown:lead/1000,ms:0,since:Date.now()};
+        if(c.countdown&&settings().timer.countdown) playCountdownTick();
+        c.tick=function(){
+          if(clock!==c||!c.running) return;
+          var t=clockMs(c), cd=t<lead?Math.ceil((lead-t)/1000):0, el=Math.max(0,Math.floor((t-lead)/1000));
+          if(total) el=Math.min(el,total);
+          var steps=(c.countdown-cd)+(el-c.elapsed); if(steps<=0) return;
+          var late=steps>1, tm=settings().timer, wasCd=c.countdown>0;
+          c.countdown=cd; c.elapsed=el;
+          if(wasCd&&cd>0){ if(!late&&tm.countdown) playCountdownTick(); paintClock(); return; }
+          if(wasCd&&!el){ if(!late&&tm.sound) playBeep(); if(!late&&tm.vibrate) vibrate([150]); paintClock(); return; }   // minute 1 begins
           // A tick on each of the last 3 seconds of every EMOM minute (and of
           // the AMRAP), like the rest timer, then the usual beep.
-          var left=b.kind==='amrap'?total-clock.elapsed:60-(clock.elapsed%60);
-          if(left>0&&left<=3&&(!total||clock.elapsed<total)&&settings().timer.countdown) playCountdownTick();
-          if(b.kind==='emom'&&clock.elapsed%60===0&&(!total||clock.elapsed<total)){ if(settings().timer.sound) playBeep(); if(settings().timer.vibrate) vibrate([150]); }
-          if(total>0&&clock.elapsed>=total){ clock.running=false; if(settings().timer.sound) playBeep(); if(settings().timer.vibrate) vibrate([100,50,100,50,200]); }
+          var left=b.kind==='amrap'?total-el:60-(el%60);
+          if(!late&&left>0&&left<=3&&(!total||el<total)&&tm.countdown) playCountdownTick();
+          if(!late&&b.kind==='emom'&&el%60===0&&(!total||el<total)){ if(tm.sound) playBeep(); if(tm.vibrate) vibrate([150]); }
+          if(total>0&&el>=total){ runClock(c,false); if(!late&&tm.sound) playBeep(); if(!late&&tm.vibrate) vibrate([100,50,100,50,200]); }
           paintClock();
-        },1000);
+        };
+        c.t=setInterval(c.tick,250);
       }
       paintClock();
     }
     paintClock();
-    on('[data-prev]','click',function(){ stopTimer(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor--; rerender(); },wrap);
-    on('[data-next]','click',function(){ stopTimer(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor++; rerender(); },wrap);
+    on('[data-prev]','click',function(){ clearRunRest(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor--; rerender(); },wrap);
+    on('[data-next]','click',function(){ clearRunRest(); stopClock(); stopHold(); UI.emomAll=false; UI.prun.cursor++; rerender(); },wrap);
     on('[data-skip]','click',function(){ stopHold(); if(clock&&clock.block===UI.prun.cursor) stopClock(); r.skipped=!r.skipped; rerender(); },wrap);
     on('[data-exitrun]','click',function(){
       if(UI.prun.edit) return cancelEditedWorkout();
-      stopTimer(); stopClock(); stopHold(); saveRun(); UI.prun=null; setScreen('path');
+      clearRunRest(); stopClock(); stopHold(); saveRun(); UI.prun=null; setScreen('path');
     },wrap);
     on('[data-finishrun]','click',function(){ finishProgramRun(); },wrap);
   }
@@ -5032,14 +5157,14 @@
     // The EMOM / AMRAP clock waits while the question is open, so nothing is
     // logged behind it; going back to the workout lets it run on.
     var held=clock&&clock.running?clock:null;
-    if(held){ held.running=false; renderProgramRun({keepScroll:true}); }
+    if(held){ runClock(held,false); renderProgramRun({keepScroll:true}); }
     var lines=unrecordedLines(w,run);
     if(!lines.length) return saveProgramRun();
-    var resume=function(){ if(held&&clock===held&&UI.prun===run){ held.running=true; renderProgramRun({keepScroll:true}); } };
-    showSheet('<div class="grip"></div><h2>There are planned sets that were not recorded.</h2>'+
+    var resume=function(){ if(held&&clock===held&&UI.prun===run){ runClock(held,true); renderProgramRun({keepScroll:true}); } };
+    showSheet('<div class="grip"></div><h2>Some planned sets have not been recorded.</h2>'+
       '<div class="fp-box fp-unrec">'+lines.map(function(l){ return '<div class="fp-li">'+esc(l[0])+'<span>'+esc(l[1])+'</span></div>'; }).join('')+'</div>'+
-      '<p class="small muted">Finish anyway saves exactly what you recorded: nothing is filled in for you. You can correct the workout later from History.</p>'+
-      '<button class="btn primary" data-finishback>Return to workout</button><button class="btn ghost" data-finishanyway>Finish anyway</button>',function(sheet){
+      '<p class="small muted">Finish Anyway saves exactly what you recorded: nothing is filled in for you. You can correct the workout later from History.</p>'+
+      '<button class="btn primary" data-finishback>Return to Workout</button><button class="btn ghost" data-finishanyway>Finish Anyway</button>',function(sheet){
       on('[data-finishback]','click',function(){ closeSheet(); resume(); },sheet);
       on('[data-finishanyway]','click',function(){ closeSheet(); saveProgramRun(); },sheet);
     },resume);

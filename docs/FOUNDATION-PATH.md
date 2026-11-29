@@ -239,14 +239,14 @@ never copies a value.
     on becomes a skip (workout_deleted / deload_deleted, then the skip) and the place on
     the path stays. All in spc_c_program, already in every backup; older backups restore
     as before (they hold no skips).
-33. A hold has a stopwatch: on the next set to do of any exercise whose dose is in
-    seconds, Start counts up from 0 and Stop saves the seconds measured as that set's
+33. A hold has a stopwatch: on the next set to do of an exercise held still whose dose
+    is in seconds (see item 36), Start counts up from 0 and Stop saves the seconds measured as that set's
     result and records it (the rest timer then starts, as with Done). It never stops by
     itself at the target: 29 sec held on 5–10 sec is saved as 29 (and is "above"). A set
     per arm or leg is recorded once both sides were measured. The seconds can always be
     typed or stepped instead. Prescription, sets, rest and range rules are unchanged.
-34. Finishing with planned sets not recorded asks first ("There are planned sets that
-    were not recorded" — Return to workout / Finish anyway) and assumes nothing: a set
+34. Finishing with planned sets not recorded asks first ("Some planned sets have not
+    been recorded." — Return to Workout / Finish Anyway) and assumes nothing: a set
     left open is not a result (`Program.recorded`: done !== false), whatever its fields
     hold, for outcomes, displays and sheet totals. A saved workout can be corrected
     (Edit workout, from History or the workout's screen) in the workout screen: sets
@@ -265,6 +265,42 @@ never copies a value.
     corrected; minutes not reached are not logged, and nothing past the plan. "View all
     minutes" shows every minute for review or correction; when the EMOM ends, the full
     list is shown again. The AMRAP clock is unchanged.
+36. Hold or moving: a seconds dose is a hold (stopwatch) unless the exercise is done
+    for a time while moving — `Program.TIMED_MOVEMENTS`, by name: Assisted 90 Degree Chin
+    Ups (the table writes seconds; the library and the video describe partial reps from
+    90 degrees to the top, source contradiction BP-7), and the Phase 6 core circuit's
+    Dead bug, L-sit Support Raises and Bellyback raises. Those keep their seconds typed
+    by hand, with the same prescription, range and rest.
+37. EMOM targets per exercise: before the clock starts, the plan has one reps-each-minute
+    target per distinct exercise (one for a single exercise, two for an alternating
+    EMOM, four for the Phase 6 cycle), kept as `r.targets` by exercise
+    (`Program.exerciseKey`), each changed on its own. Each minute is logged and shown
+    with its own exercise's target ("Target: 5 reps · prescribed 3–5 reps"); what was
+    done each minute stays in `r.minutes`, apart from the target. A run saved before
+    (one `plan.reps`, or its minutes already logged) reads that for every exercise.
+    At the end of the clock, a minute removed after it was reached stays removed. The prescription, the
+    minute order (U-2 included) and the outcome rules are unchanged; a pyramid has no
+    target and is logged minute by minute, as before.
+38. Previous performance: beside each set, a small "Previous:" line with that set of the
+    most recent finished workout that has the same exercise (same name, so the same
+    variation and assistance), measured the same way (reps or seconds; one value or per
+    arm/leg) and something recorded: its weight with it ("5 kg × 12"), a dash for a
+    set it did not have, no line for an exercise never done. Skipped workouts and
+    exercises, sets never recorded and deleted records are not performances; a
+    corrected record is read corrected; undated records from the athlete's own log are
+    older than any dated one. The EMOM minute card shows the same exercise's minute of
+    last time by its place among that exercise's minutes (a pyramid only beside a
+    pyramid). A reference only: nothing is copied into today's results
+    (`Program.previousSets`, `Program.previousMinutes`).
+39. Timers in the background: the rest timer and the EMOM / AMRAP clock read real time
+    (an end time; the time run, banked at each pause), so another app in front or a
+    locked screen does not put them behind; the screen is put right when the app is
+    back (visibilitychange). A rest that ended while away is shown complete, once,
+    without a late burst of sounds; the cues of seconds slept through are not played.
+    The rest after a set is kept with the workout in progress (`run.rest`): it
+    survives a redraw and a reload, paused or not. Pause, +30s and Skip mean what they
+    meant. The browser does not run timers or play sounds while the app is asleep; no
+    notification is added.
 ## 4. Not in this build
 - **Follow-up before full Academy progression:** unify workout evidence with the
   persistent Evidence Ledger (IndexedDB). Today the Foundation evaluator reads

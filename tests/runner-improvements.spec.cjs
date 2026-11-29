@@ -269,16 +269,18 @@ test.describe('Runner improvements — in the app', () => {
     await expect(page.locator('.fp-set').nth(1)).toContainText('in range');
   });
 
-  test('R05 a reps-based exercise has no stopwatch; every seconds-based one has, per arm too', async ({ page }) => {
+  test('R05 a reps-based exercise has no stopwatch, nor one done for a time while moving; a hold has, per arm too', async ({ page }) => {
     await existingAthlete(page);
     await openRun(page, 'P4W4-3');
     await expect(page.locator('.fp-runcard h2')).toHaveText(/Chin Ups/);           // 6–8 reps
     await expect(page.locator('[data-swstart]')).toHaveCount(0);
     await expect(page.locator('.fp-sw')).toHaveCount(0);
-    await next(page, 1);                                                            // 90 Degree Chin Ups, 10–12 sec
+    await next(page, 1);                                                            // Assisted 90 Degree Chin Ups, 10–12 sec: partial reps for a time (BP-7)
+    await expect(page.locator('.fp-runcard h2')).toHaveText('Assisted 90 Degree Chin Ups');
     await expect(page.locator('.fp-runcard .fp-pres')).toContainText('10–12 sec');
-    await expect(page.locator('[data-swstart="value"]')).toHaveCount(1);
-    await expect(page.locator('.fp-sw')).toContainText('target 10–12 sec');
+    await expect(page.locator('[data-swstart]')).toHaveCount(0);
+    await expect(page.locator('.fp-sw')).toHaveCount(0);
+    await expect(page.locator('[data-typed="s0"]')).toBeVisible();                 // the seconds are entered as before
     await next(page, 1);                                                            // Australian Pull Ups, reps
     await expect(page.locator('[data-swstart]')).toHaveCount(0);
     await next(page, 3);                                                            // Wall Angels, reps
@@ -302,9 +304,9 @@ test.describe('Runner improvements — in the app', () => {
     await wallAnglesTwoOfThree(page);
     await page.locator('[data-finishrun]').click();
     const sheet = page.locator('.sheet');
-    await expect(sheet.locator('h2')).toHaveText('There are planned sets that were not recorded.');
-    await expect(sheet.locator('[data-finishback]')).toHaveText('Return to workout');
-    await expect(sheet.locator('[data-finishanyway]')).toHaveText('Finish anyway');
+    await expect(sheet.locator('h2')).toHaveText('Some planned sets have not been recorded.');
+    await expect(sheet.locator('[data-finishback]')).toHaveText('Return to Workout');
+    await expect(sheet.locator('[data-finishanyway]')).toHaveText('Finish Anyway');
     const wa = sheet.locator('.fp-li', { hasText: 'Wall Angels' });
     await expect(wa).toContainText('2 of 3 sets recorded');
     await expect(sheet.locator('.fp-li', { hasText: 'Australian Pull Ups' })).toContainText('0 of 3 sets recorded');
@@ -669,7 +671,7 @@ test.describe('Runner improvements — the EMOM screen', () => {
     await expect(focus).toHaveCount(1);
     await expect(focus).toHaveAttribute('data-minute', '2');
     await expect(focus.locator('.fp-fx')).toHaveText('Pull Ups');
-    await expect(focus).toContainText('Target: 3–5 reps');
+    await expect(focus).toContainText('Target: 3 reps');
     await expect(focus.locator('[data-typed="m1"]')).toHaveText('3');
     await expect(page.locator('.fp-runcard .fp-sn', { hasText: /^Min \d+/ })).toHaveCount(0);   // no list of minute rows
     await expect(page.locator('[data-typed="m0"], [data-typed="m2"]')).toHaveCount(0);
@@ -726,7 +728,7 @@ test.describe('Runner improvements — the EMOM screen', () => {
     await openRun(page, 'P5W3-3');
     await next(page, 4);
     await minutes(['Pull Ups', 'Australian Pull Ups', 'Pull Ups', 'Australian Pull Ups']);
-    await expect(page.locator('#fpfocus')).toContainText('Target: 3–5 reps');
+    await expect(page.locator('#fpfocus')).toContainText('Target: 3 reps');
     await expect(page.locator('#fpfocus')).toContainText('Minute 4 of 10');
     await page.locator('[data-emomall]').click();
     await expect(page.locator('.fp-set.done .fp-ml')).toHaveText(['Pull Ups', 'Australian Pull Ups', 'Pull Ups', 'Australian Pull Ups']);
@@ -736,7 +738,7 @@ test.describe('Runner improvements — the EMOM screen', () => {
     await openRun(page, 'P5W1-3');
     await next(page, 4);
     await minutes(['Pull Ups', 'Australian Pull Ups']);
-    await expect(page.locator('#fpfocus')).toContainText('Target: 3–8 reps');
+    await expect(page.locator('#fpfocus')).toContainText('Target: 3 reps');
     await leave();
     // a cycle EMOM as written (Phase 6 Week 1, Workout 1, block 5): four exercises, then again from minute 1
     await moveTo(page, 'P6W1');
@@ -836,7 +838,7 @@ test.describe('Runner improvements — the EMOM screen', () => {
     await page.clock.runFor(5000 + 60000);                                          // minute 2 begins
     expect((await storedRun(page)).blocks[5].minutes.length).toBe(2);
     await page.locator('[data-finishrun]').click();
-    await expect(page.locator('.sheet')).toContainText('There are planned sets that were not recorded.');
+    await expect(page.locator('.sheet')).toContainText('Some planned sets have not been recorded.');
     await page.clock.runFor(120000);                                                // two minutes with the question open
     expect((await storedRun(page)).blocks[5].minutes.length).toBe(2);               // nothing logged behind it
     await page.locator('[data-finishback]').click();

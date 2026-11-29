@@ -419,6 +419,119 @@
     if (pb.style === 'pyramid') return variant === 'hard' && pb.hardExercise ? pb.hardExercise : pb.exercise;
     return null;
   }
+  // ---- exercise identity (SPC) -----------------------------------------------------
+  // The package names exercises; it has no ids. The same exercise is the same name
+  // once case, spaces and punctuation are set aside (digits kept: "90 Degree"),
+  // plus three spellings the source itself drifts between, named one by one.
+  var NAME_ALIASES = { australienpullups: 'australianpullups', pushupwithkneetocuh: 'pushupwithkneetouch', boxwalk: 'boxwalks' };
+  function exerciseKey(name) { var k = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, ''); return NAME_ALIASES[k] || k; }
+  // A seconds dose is usually a position held still. These are the ones done for
+  // a time while moving — partial reps, raises, alternating limbs — so a hold's
+  // stopwatch is not offered for them. Assisted 90 Degree Chin Ups: the table
+  // writes seconds, the course library and the video describe reps between 90
+  // degrees and the top (source contradiction BP-7), so it is read as moving.
+  var TIMED_MOVEMENTS = ['assisted90degreechinups', 'deadbug', 'lsitsupportraises', 'bellybackraises'];
+  function isHold(name, dose) { return timeBased(dose) && TIMED_MOVEMENTS.indexOf(exerciseKey(name)) < 0; }
+  // The exercise of minute k (0-based) of an EMOM, as one name: the part done that
+  // minute, or the block's own exercise (one exercise, or a choice of options).
+  function minuteName(pb, variant, k) { return minuteExercise(pb, variant, k) || blockName(pb, variant); }
+  // How many minutes before an EMOM's exercises come round again.
+  function emomPeriod(pb) { return pb.style === 'alternating' ? 2 : pb.style === 'cycle' ? ((pb.parts || []).length || 1) : 1; }
+  // The distinct exercises of an EMOM, in the order its minutes bring them (none
+  // for a pyramid: it is logged minute by minute).
+  function emomExercises(pb, variant) {
+    if (!pb || pb.kind !== 'emom' || pb.style === 'pyramid') return [];
+    var out = [], keys = [];
+    for (var k = 0; k < emomPeriod(pb); k++) { var x = minuteName(pb, variant, k), key = exerciseKey(x); if (keys.indexOf(key) < 0) { keys.push(key); out.push(x); } }
+    return out;
+  }
+
+  // ---- the previous comparable performance (SPC; a reference, never a rule) ------
+  // What the athlete did last time, set by set, for the exercise in front of them:
+  // the most recent finished workout that holds the same exercise (same name, so
+  // the same variation and assistance), measured the same way (reps or seconds,
+  // one value or per arm/leg), with something recorded. Deleted records are not
+  // there and a correction is what a record holds (ofType); skipped workouts have
+  // no record, skipped exercises and sets never recorded are not performances.
+  // Undated records (from the athlete's own log, before the app) are older than
+  // any dated one, in program order.
+  function recordTime(ev) { return ev.finishedAt || ev.date || null; }
+  var _prev = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  function prevRecords(state) {   // finished records with results, newest first (cached per log)
+    var evs = events(state), hit = _prev && _prev.get(evs); if (hit) return hit;
+    var pos = {}; evs.forEach(function (e, i) { pos[e.id] = i; });
+    var place = function (ev) { var p = ev.prescription || {}; return (+p.phase || 0) * 100 + (+p.week || 0); };
+    var list = ofType(state, 'workout_completed').filter(function (ev) { return ev.prescription && Array.isArray(ev.result); });
+    list.sort(function (a, b) {
+      var ta = recordTime(a), tb = recordTime(b);
+      if (ta && tb && ta !== tb) return new Date(tb) - new Date(ta);
+      if (!!ta !== !!tb) return ta ? -1 : 1;
+      if (!ta && place(a) !== place(b)) return place(b) - place(a);
+      return pos[b.id] - pos[a.id];
+    });
+    if (_prev) _prev.set(evs, list);
+    return list;
+  }
+  function snapUnit(ev, pb, bi, pkg) {
+    if (pb.unit !== undefined) return pb.unit || null;
+    var b = pkg && pkg.workouts[ev.workoutId] && pkg.workouts[ev.workoutId].blocks[bi];
+    return b ? snapshotUnit(b) : null;
+  }
+  // q = { exercise, unit, per, sets, block }; opts = { exclude: record id, pkg }.
+  // Returns { eventId, date, sets: [ {value} | {left,right}, with load, or null ] }
+  // with set k beside set k (null where that set was not recorded or not there).
+  function previousSets(state, q, opts) {
+    opts = opts || {};
+    var key = exerciseKey(q.exercise), side = bilateral({ per: q.per }), list = prevRecords(state);
+    var filled = function (v) { return v != null && v !== ''; };
+    for (var i = 0; i < list.length; i++) {
+      var ev = list[i]; if (ev.id === opts.exclude) continue;
+      var hit = null;
+      ev.prescription.blocks.forEach(function (pb, bi) {
+        var r = ev.result[bi]; if (!r || r.skipped || pb.kind !== 'exercise') return;
+        if (exerciseKey(blockName(pb, r.variant || 'easy')) !== key) return;
+        if (snapUnit(ev, pb, bi, opts.pkg) !== (q.unit || null) || bilateral({ per: pb.per }) !== side) return;
+        var sets = (r.sets || []).map(function (s) {
+          if (!recorded(s)) return null;
+          var v = side ? (filled(s.left) || filled(s.right) ? { left: filled(s.left) ? +s.left : null, right: filled(s.right) ? +s.right : null } : null)
+            : (filled(s.value) ? { value: +s.value } : null);
+          if (v) v.load = s.load && filled(s.load.value) ? { value: +s.load.value, unit: s.load.unit || LOAD_UNIT } : null;
+          return v;
+        });
+        if (!sets.some(Boolean)) return;
+        if (!hit || bi === q.block) hit = { sets: sets };   // the same exercise twice: the one in the same place
+      });
+      if (hit) {
+        var n = q.sets != null ? q.sets : hit.sets.length, out = [];
+        for (var k = 0; k < n; k++) out.push(hit.sets[k] || null);
+        return { eventId: ev.id, workoutId: ev.workoutId, date: recordTime(ev), sets: out };
+      }
+    }
+    return null;
+  }
+  // The same for an EMOM: the minutes of that exercise, in order, from the most
+  // recent EMOM that had it. Minute k of today's EMOM sits beside the same
+  // occurrence of its exercise (the 2nd Pull Ups minute beside the 2nd). A
+  // pyramid (q.pyramid) is compared only with a pyramid, and a fixed-reps EMOM
+  // only with a fixed-reps one.
+  function previousMinutes(state, q, opts) {
+    opts = opts || {};
+    var key = exerciseKey(q.exercise), list = prevRecords(state);
+    for (var i = 0; i < list.length; i++) {
+      var ev = list[i]; if (ev.id === opts.exclude) continue;
+      var hit = null;
+      ev.prescription.blocks.forEach(function (pb, bi) {
+        var r = ev.result[bi]; if (!r || r.skipped || pb.kind !== 'emom' || (pb.style === 'pyramid') !== !!q.pyramid) return;
+        var vals = [];
+        (r.minutes || []).forEach(function (v, k) { if (exerciseKey(minuteName(pb, r.variant || 'easy', k)) === key) vals.push(v != null && v !== '' ? +v : null); });
+        if (!vals.some(function (v) { return v != null; })) return;
+        if (!hit || bi === q.block) hit = vals;
+      });
+      if (hit) return { eventId: ev.id, workoutId: ev.workoutId, date: recordTime(ev), minutes: hit };
+    }
+    return null;
+  }
+
   // Every single set a workout record holds, with the exercise it was.
   function performedSets(ev) {
     var out = [];
@@ -717,6 +830,8 @@
     startNode: startNode, nodeComplete: nodeComplete, pathView: pathView, workoutStatus: workoutStatus, weekProgress: weekProgress,
     valueOutcome: valueOutcome, setOutcome: setOutcome, blockOutcome: blockOutcome, runSummary: runSummary, bilateral: bilateral,
     timeBased: timeBased, recorded: recorded, minuteExercise: minuteExercise, editEvent: editEvent,
+    exerciseKey: exerciseKey, TIMED_MOVEMENTS: TIMED_MOVEMENTS, isHold: isHold, minuteName: minuteName, emomPeriod: emomPeriod, emomExercises: emomExercises,
+    previousSets: previousSets, previousMinutes: previousMinutes,
     completionEvent: completionEvent, completions: completions, summaryOf: summaryOf, skipOf: skipOf, deloadSkipOf: deloadSkipOf,
     blockName: blockName, resultVals: resultVals, sheetRows: sheetRows,
     CLARIFICATIONS: CLARIFICATIONS, applyClarifications: applyClarifications,
