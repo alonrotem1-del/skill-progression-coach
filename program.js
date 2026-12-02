@@ -320,11 +320,18 @@
 
   // What a finished run saves: exactly what was recorded. A set never marked
   // Done keeps its place, empty — a number left on its stepper is not a result.
+  // An EMOM minute is recorded only by its Done: an empty minute (null) is not a
+  // result, and a minute's suggested number while it was open (r.drafts) is not
+  // kept; empty minutes after the last recorded one say nothing and are dropped.
+  function trimMinutes(r) {
+    if (!r || !Array.isArray(r.minutes)) return;
+    while (r.minutes.length && (r.minutes[r.minutes.length - 1] == null || r.minutes[r.minutes.length - 1] === '')) r.minutes.pop();
+  }
   function openSetsEmpty(blocks) {
     var out = JSON.parse(JSON.stringify(blocks || []));
     out.forEach(function (r) { (r && r.sets || []).forEach(function (s) {
       if (s && s.done === false) { if ('value' in s) s.value = null; if ('left' in s) s.left = null; if ('right' in s) s.right = null; if (s.load) s.load = null; }
-    }); });
+    }); if (r) { delete r.drafts; trimMinutes(r); } });
     return out;
   }
   function completionEvent(pkg, workoutId, run, finishedAt) {
@@ -359,7 +366,7 @@
     var result = JSON.parse(JSON.stringify(blocks || []));
     result.forEach(function (r) { (r && r.sets || []).forEach(function (s) {
       if (s && s.done === false && (filled(s.value) || filled(s.left) || filled(s.right))) s.done = true;
-    }); });
+    }); if (r) { delete r.drafts; trimMinutes(r); } });
     ofType(state, 'evidence_confirmed').forEach(function (c) {
       if (c.workoutEventId !== workoutEventId) return;
       var ob = before[c.block] || {}, nb = result[c.block] || {};
@@ -772,7 +779,10 @@
       if (loads.every(function (l) { return l === loads[0]; })) return loads[0] + ' · ' + vals.join(', ') + u;
       return vals.map(function (v, k) { return (loads[k] ? loads[k] + ' × ' : '') + v; }).join(', ') + u;
     }
-    if (b.kind === 'emom') { var m = r.minutes || []; return m.length ? m.join(', ') + u + (!plain && r.estimated ? ' (from a total)' : '') : ''; }
+    if (b.kind === 'emom') {   // a minute not recorded is a dash, never 0
+      var m = (r.minutes || []).map(function (v) { return v == null || v === '' ? '—' : v; });
+      return m.length ? m.join(', ') + u + (!plain && r.estimated ? ' (from a total)' : '') : '';
+    }
     var rounds = (r.rounds == null ? '—' : r.rounds) + (plain ? '' : ' rounds');
     if (b.kind === 'amrap') return rounds + (r.partial ? ' + ' + r.partial : '');
     if (b.kind === 'circuit') return rounds;

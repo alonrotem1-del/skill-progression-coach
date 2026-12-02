@@ -4753,15 +4753,28 @@
     if(b.style==='pyramid') return null;
     return r.plan?r.plan.minutes:(r.minutes.length||emomTotal(b)||null);
   }
+  // An EMOM minute is recorded only by its Done. Until then its number is a
+  // suggestion — its exercise's target, or what the athlete set it to — kept
+  // apart (r.drafts) and never a result; a recorded 0 is a result, an empty
+  // minute is not. Nothing is recorded by the clock.
+  function minuteRecorded(r,k){ var v=(r.minutes||[])[k]; return v!=null&&v!==''; }
+  function minuteShown(b,r,k){
+    if(minuteRecorded(r,k)) return r.minutes[k];
+    var d=r.drafts&&r.drafts[k]; return d!=null?d:emomTargetAt(b,r,k);
+  }
+  function minuteControls(b,r,k){
+    if(minuteRecorded(r,k)) return stepper('m'+k,r.minutes[k])+'<span class="fp-chip ok fp-minrec">recorded</span>';
+    return '<span class="fp-sug">'+stepper('d'+k,minuteShown(b,r,k))+'</span><button class="btn sm primary" data-mindone="'+k+'">Done</button>';
+  }
   // While the clock runs, the screen is the minute being done now: which minute,
-  // its exercise (alternating and cycle EMOMs change it), its target and its reps.
+  // its exercise (alternating and cycle EMOMs change it), its target, and its reps
+  // to confirm with Done.
   function emomFocusHtml(b,r,c){
-    var cd=c.countdown>0, k=cd?0:Math.floor(c.elapsed/60), Y=emomPlanned(b,r), n=r.minutes.length;
+    var cd=c.countdown>0, k=cd?0:Math.floor(c.elapsed/60), Y=emomPlanned(b,r);
     var ex=Program.minuteName(b,r.variant,k), tg=emomTargetAt(b,r,k);
     var target=b.style==='pyramid'?esc(b.rule||''):tg!=null?tg+' reps <span class="muted small">· prescribed '+doseText(b.perMinute)+'</span>':doseText(b.perMinute);
     var head=(cd?'Up first · ':'')+'Minute '+(k+1)+(Y?(k<Y?' of '+Y:' · past your plan of '+Y):'');
-    var body=k<n?'<div class="fp-set done"><span class="fp-sn">Reps</span>'+stepper('m'+k,r.minutes[k])+'</div>':
-      cd?'':'<button class="btn ghost" data-addmin>+ Minute '+(n+1)+'</button>';
+    var body=cd?'':'<div class="fp-set'+(minuteRecorded(r,k)?' done':'')+'"><span class="fp-sn">Reps</span>'+minuteControls(b,r,k)+'</div>';
     // last time, the same occurrence of this exercise (a reference, not a target);
     // a pyramid is compared only with a pyramid, minute by minute
     var pv=Program.previousMinutes(progState(),{exercise:ex,block:UI.prun.cursor,pyramid:b.style==='pyramid'}), j=0;
@@ -4795,17 +4808,15 @@
     var cur={}; Program.emomExercises(b,r.variant).forEach(function(x){ cur[Program.exerciseKey(x)]=emomTarget(b,r,x); });
     r.targets=Object.assign(r.targets||{},cur); return r.targets;
   }
-  // A minute the clock has reached is logged at its exercise's target, ready to
-  // be corrected; minutes not reached are not logged. Nothing past the plan.
+  // A minute the clock has reached gets its row, empty — not recorded — so it can
+  // be confirmed with Done now or later (View all minutes, after the EMOM). The
+  // clock never records reps: not at a new minute, not after time away, not at
+  // the end.
   function emomReach(b,r){
-    var base=emomBase(b); if(!base||r.skipped||!clock||clock.countdown>0) return;
-    var T=emomTotal(b), k=Math.floor(clock.elapsed/60), Y=emomPlanned(b,r)||0;
-    // At the end, only minutes the clock went past while the app was asleep are
-    // logged: once the last minute was reached on screen, a minute the athlete
-    // removed stays removed.
-    if(T&&k>=T){ k=T-1; if(clock.reached===k) return; }
-    while(r.minutes.length<=k&&r.minutes.length<Y) r.minutes.push(emomTargetAt(b,r,r.minutes.length));
-    clock.reached=k;
+    if(r.skipped||!clock||clock.countdown>0) return;
+    var T=emomTotal(b), k=Math.floor(clock.elapsed/60);
+    if(T) k=Math.min(k,T-1);
+    while(r.minutes.length<=k) r.minutes.push(null);
   }
   // What the athlete did last time on this set, as a small reference line.
   function prevText(p,bil,unit){
@@ -4862,21 +4873,26 @@
       var mins=r.minutes, c=!ed&&clock&&clock.block===i?clock:null, fin=emomFinished(b,c);
       if(!ed) html+='<div class="fp-clock" id="fpclock">'+clockHtml(b,r)+'</div>';
       if(c&&!fin&&!UI.emomAll){
-        html+=emomFocusHtml(b,r,c)+'<button class="link small fp-allmin" data-emomall>View all minutes</button>';
+        var cur=c.countdown>0?0:Math.floor(c.elapsed/60), miss=0;
+        for(var q2=0;q2<cur;q2++) if(!minuteRecorded(r,q2)) miss++;
+        html+=emomFocusHtml(b,r,c)+'<button class="link small fp-allmin" data-emomall>View all minutes'+(miss?' · '+miss+' not recorded':'')+'</button>';
       } else {
         var now=c&&!fin&&c.countdown<=0?Math.floor(c.elapsed/60):-1;
-        // Start from a base — how many minutes, and how many reps each minute for
-        // each of its exercises, from the prescription — then correct any minute
-        // that went differently. (Not while the clock already runs.)
+        // The plan — how many minutes, and the target reps each minute for each of
+        // its exercises, from the prescription. Targets guide; they are never
+        // results. (Not while the clock already runs.)
         if(!mins.length&&emomBase(b)&&!ed&&!c){
           var pl=r.plan||(r.plan=emomBase(b)), exs=Program.emomExercises(b,r.variant);
           html+='<div class="fp-box fp-plan"><div class="fp-k">Your plan for this EMOM</div>'+
             '<div class="fp-set"><span class="fp-sn fp-wide">Minutes (sets)</span>'+stepper('pm',pl.minutes)+'</div>'+
             exs.map(function(x,j){ return '<div class="fp-set" data-target="'+esc(Program.exerciseKey(x))+'"><span class="fp-sn fp-wide">'+(exs.length>1?esc(x)+' · reps each minute':'Reps each minute')+'</span>'+stepper('pr'+(j||''),emomTarget(b,r,x))+'</div>'; }).join('')+
-            '<button class="btn primary" data-useplan>Start: '+pl.minutes+' × '+exs.map(function(x){ return emomTarget(b,r,x); }).join(' / ')+'</button>'+
-            '<p class="tiny muted">You can change any minute afterwards.</p></div>';
+            '<button class="btn ghost" data-useplan>Without the timer: '+pl.minutes+' × '+exs.map(function(x){ return emomTarget(b,r,x); }).join(' / ')+'</button>'+
+            '<p class="tiny muted">Lists the minutes with their targets; each is recorded only when you press its Done.</p></div>';
         }
-        mins.forEach(function(v,k){ var lab=b.style==='alternating'||b.style==='cycle'?(Program.minuteExercise(b,r.variant,k)||''):''; html+='<div class="fp-set done'+(k===now?' now':'')+'"><span class="fp-sn">Min '+(k+1)+'</span>'+(lab?'<span class="fp-ml">'+esc(lab)+'</span>':'')+stepper('m'+k,v)+'</div>'; });
+        // Every minute row: recorded ones can be corrected; the others show their
+        // suggestion and a Done. (Correcting a saved workout: numbers as saved.)
+        mins.forEach(function(v,k){ var lab=b.style==='alternating'||b.style==='cycle'?(Program.minuteExercise(b,r.variant,k)||''):'';
+          html+='<div class="fp-set'+(minuteRecorded(r,k)?' done':'')+(k===now?' now':'')+'" data-min="'+k+'"><span class="fp-sn">Min '+(k+1)+'</span>'+(lab?'<span class="fp-ml">'+esc(lab)+'</span>':'')+(ed?stepper('m'+k,v):minuteControls(b,r,k))+'</div>'; });
         if(mins.length||!emomBase(b)||ed||c) html+='<div class="fp-opts"><button class="btn ghost" data-addmin>+ Minute '+(mins.length+1)+'</button>'+(mins.length?'<button class="btn ghost" data-delmin>Remove minute '+mins.length+'</button>':'')+'</div>';
         if(c&&!fin) html+='<button class="link small fp-allmin" data-emomnow>Back to the current minute</button>';
       }
@@ -4894,7 +4910,7 @@
     // The verdict waits until every set is done; until then, show progress.
     var pending=null;
     if(b.kind==='exercise'&&r.sets.some(function(s){return !s.done;})) pending=r.sets.filter(function(s){return s.done;}).length+' of '+r.sets.length+' '+b.setsLabel+' done';
-    if(b.kind==='emom'&&b.minutes&&b.minutes.min!=null&&r.minutes.length<b.minutes.min) pending=r.minutes.length+' of '+b.minutes.min+' minutes logged';
+    if(b.kind==='emom'&&b.minutes&&b.minutes.min!=null){ var recN=r.minutes.filter(function(v){ return v!=null&&v!==''; }).length; if(recN<b.minutes.min) pending=recN+' of '+b.minutes.min+' minutes recorded'; }
     html+='<div class="fp-out">'+(r.skipped?'<span class="fp-chip">skipped</span>':pending?'<span class="small muted">'+esc(pending)+'</span>':outcomeChip(outcome))+'</div>';
     if(ed) html+='<button class="link small" data-skip>'+(r.skipped?'Not skipped: I did this exercise':'Mark this exercise skipped')+'</button>';
     html+=qaHtml(pkg,b.qa);
@@ -4968,6 +4984,7 @@
         setLoad(+m[1],cur==null?(lb==null?0:lb):Math.max(0,cur.value+delta*2.5)); }
       else if((m=attr.match(/^s(\d+)([LR])?$/))){ var s=r.sets[+m[1]], key=sideKey(m[2]); s[key]=start(s[key],setBase(+m[1],key)); if(UI.prun.edit) s.done=true; }   // in a correction, a set given a number is a set done
       else if((m=attr.match(/^m(\d+)$/))) r.minutes[+m[1]]=start(r.minutes[+m[1]],minuteBase(+m[1]));
+      else if((m=attr.match(/^d(\d+)$/))){ var dk=+m[1], dv=minuteShown(b,r,dk); (r.drafts=r.drafts||{})[dk]=(dv==null||dv==='')?minuteBase(dk):Math.max(0,(+dv)+delta); }   // a suggestion, not a result
       else if((m=attr.match(/^c(\d+)$/))) r.items[+m[1]]=start(r.items[+m[1]],b.items[+m[1]].dose.min||0);
       else if(attr==='pm') r.plan.minutes=Math.max(1,r.plan.minutes+delta);
       else if((m=attr.match(/^pr(\d*)$/))) setTarget(+m[1]||0,function(v){ return Math.max(0,v+delta); });
@@ -4981,6 +4998,7 @@
       if((m=attr.match(/^s(\d+)W$/))) return setLoad(+m[1],v);
       if((m=attr.match(/^s(\d+)([LR])?$/))){ if(UI.prun.edit&&v!=null) r.sets[+m[1]].done=true; return r.sets[+m[1]][sideKey(m[2])]=v; }
       if((m=attr.match(/^m(\d+)$/))) return r.minutes[+m[1]]=v==null?r.minutes[+m[1]]:v;
+      if((m=attr.match(/^d(\d+)$/))){ var dk=+m[1]; r.drafts=r.drafts||{}; if(v==null) delete r.drafts[dk]; else r.drafts[dk]=v; return minuteShown(b,r,dk); }
       if((m=attr.match(/^c(\d+)$/))) return r.items[+m[1]]=v;
       if(attr==='pm') return r.plan.minutes=v>=1?v:r.plan.minutes;
       if((m=attr.match(/^pr(\d*)$/))) return setTarget(+m[1]||0,function(old){ return v==null?old:v; });
@@ -4998,7 +5016,7 @@
     // An empty minute starts from its exercise's target.
     function minuteBase(k){ var t=emomTargetAt(b,r,k); return t!=null?t:((b.perMinute&&b.perMinute.min)||1); }
     // A typed plan number shows on its Start button at once (no redraw while typing).
-    function paintPlan(){ var btn=wrap.querySelector('[data-useplan]'); if(btn&&r.plan) btn.textContent='Start: '+r.plan.minutes+' × '+Program.emomExercises(b,r.variant).map(function(x){ return emomTarget(b,r,x); }).join(' / '); }
+    function paintPlan(){ var btn=wrap.querySelector('[data-useplan]'); if(btn&&r.plan) btn.textContent='Without the timer: '+r.plan.minutes+' × '+Program.emomExercises(b,r.variant).map(function(x){ return emomTarget(b,r,x); }).join(' / '); }
     on('[data-inc]','click',function(e){ adjust(e.currentTarget.dataset.inc,1); },wrap);
     on('[data-dec]','click',function(e){ adjust(e.currentTarget.dataset.dec,-1); },wrap);
     // Tap the number to type it. No redraw here: the tap that closes the keyboard
@@ -5062,10 +5080,21 @@
     on('[data-saveedit]','click',function(){ saveEditedWorkout(); },wrap);
     on('[data-emomall]','click',function(){ UI.emomAll=true; rerender(); },wrap);
     on('[data-emomnow]','click',function(){ UI.emomAll=false; rerender(); },wrap);
-    // every planned minute at its own exercise's target
-    on('[data-useplan]','click',function(){ keepTargets(b,r); for(var k=0;k<r.plan.minutes;k++) r.minutes.push(emomTargetAt(b,r,k)); delete r.plan; rerender(); },wrap);
-    // a new minute starts from the last minute of the same exercise
-    on('[data-addmin]','click',function(){ var n=r.minutes.length, p=Program.emomPeriod(b); r.minutes.push(n>=p?r.minutes[n-p]:minuteBase(n)); rerender(); },wrap);
+    // Without the timer: the planned minutes are listed, each with its own
+    // exercise's target as a suggestion; none is recorded until its Done.
+    on('[data-useplan]','click',function(){ keepTargets(b,r); for(var k=0;k<r.plan.minutes;k++) r.minutes.push(null); rerender(); },wrap);
+    // a new minute row is empty: recorded by its Done (or, correcting a saved
+    // workout, by the number given to it)
+    on('[data-addmin]','click',function(){ r.minutes.push(null); rerender(); },wrap);
+    // Done records the number shown as the minute's reps — that number exactly,
+    // 0 included — and leaves the clock as it is.
+    on('[data-mindone]','click',function(e){
+      var k=+e.currentTarget.dataset.mindone, v=minuteShown(b,r,k);
+      if(v==null||v===''){ toast('Set the reps first.'); return; }
+      while(r.minutes.length<k) r.minutes.push(null);
+      r.minutes[k]=+v; if(r.drafts) delete r.drafts[k];
+      saveRun(); renderProgramRun({keepScroll:true});
+    },wrap);
     on('[data-delmin]','click',function(){ r.minutes.pop(); rerender(); },wrap);
     on('[data-roundrest]','click',function(){ runRest(b.restBetweenRoundsSec,'Rest between rounds'); },wrap);
     // EMOM / AMRAP clock: a helper only. It beeps each new minute (EMOM) and at

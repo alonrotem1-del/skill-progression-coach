@@ -169,7 +169,7 @@ test.describe('v44 — one EMOM target per exercise', () => {
     const plan = page.locator('.fp-plan');
     await expect(plan.locator('[data-target]')).toHaveCount(1);
     await expect(plan.locator('[data-target]')).toContainText('Reps each minute');
-    await expect(plan.locator('[data-useplan]')).toHaveText('Start: 12 × 3');
+    await expect(plan.locator('[data-useplan]')).toHaveText('Without the timer: 12 × 3');
     await page.locator('[data-exitrun]').click();
     await page.evaluate(() => localStorage.removeItem('spc_c_programrun'));
     await moveTo(page, 'P5W3');
@@ -178,7 +178,7 @@ test.describe('v44 — one EMOM target per exercise', () => {
     await expect(plan.locator('[data-target]')).toHaveCount(2);
     await expect(plan.locator('[data-target]').nth(0)).toContainText('Pull Ups · reps each minute');
     await expect(plan.locator('[data-target]').nth(1)).toContainText('Australian Pull Ups · reps each minute');
-    await expect(plan.locator('[data-useplan]')).toHaveText('Start: 10 × 3 / 3');
+    await expect(plan.locator('[data-useplan]')).toHaveText('Without the timer: 10 × 3 / 3');
     await page.locator('[data-exitrun]').click();
     await page.evaluate(() => localStorage.removeItem('spc_c_programrun'));
     await moveTo(page, 'P6W1');
@@ -204,22 +204,27 @@ test.describe('v44 — one EMOM target per exercise', () => {
     await type(page, 'pr1', '8');                                                   // typed
     await expect(page.locator('[data-typed="pr"]')).toHaveText('5');
     expect((await storedRun(page)).blocks[4].targets).toEqual({ pullups: 5, australianpullups: 8 });
-    await expect(page.locator('[data-useplan]')).toHaveText('Start: 10 × 5 / 8');
+    await expect(page.locator('[data-useplan]')).toHaveText('Without the timer: 10 × 5 / 8');
     await page.locator('[data-useplan]').click();
     const run = await storedRun(page);
-    expect(run.blocks[4].minutes).toEqual([5, 8, 5, 8, 5, 8, 5, 8, 5, 8]);
+    expect(run.blocks[4].minutes).toEqual(Array(10).fill(null));                    // listed, not recorded
     expect(run.blocks[4].targets).toEqual({ pullups: 5, australianpullups: 8 });
+    // each minute suggests its own exercise's target
+    await expect(page.locator('[data-typed="d0"]')).toHaveText('5');
+    await expect(page.locator('[data-typed="d1"]')).toHaveText('8');
+    await expect(page.locator('[data-typed="d2"]')).toHaveText('5');
     // the prescription is untouched: same exercises, same order (U-2), same range
     const b = C.workouts['P5W3-3'].blocks[4];
     expect([0, 1, 2, 3].map((k) => P.minuteName(b, 'easy', k))).toEqual(['Pull Ups', 'Australian Pull Ups', 'Pull Ups', 'Australian Pull Ups']);
-    await expect(page.locator('.fp-set.done .fp-ml').first()).toHaveText('Pull Ups');
+    await expect(page.locator('[data-min] .fp-ml').first()).toHaveText('Pull Ups');
     await expect(page.locator('.fp-runcard .fp-pres').first()).toContainText('3–5 reps');
-    // a new minute starts from the last minute of the same exercise
+    // a new minute is an empty row with its own exercise's suggestion
     await page.locator('[data-delmin]').click();
     await page.locator('[data-delmin]').click();
     await page.locator('[data-addmin]').click();
     await page.locator('[data-addmin]').click();
-    expect((await storedRun(page)).blocks[4].minutes.slice(-2)).toEqual([5, 8]);
+    expect((await storedRun(page)).blocks[4].minutes).toEqual(Array(10).fill(null));
+    await expect(page.locator('[data-typed="d9"]')).toHaveText('8');
   });
 
   test('V05 with the clock: each minute shows and logs its own exercise\'s target; what was done stays apart from the target', async ({ page }) => {
@@ -241,28 +246,31 @@ test.describe('v44 — one EMOM target per exercise', () => {
     await expect(focus.locator('.fp-fx')).toHaveText('Pull Ups');
     await expect(focus).toContainText('Target: 5 reps');
     await expect(focus).toContainText('prescribed 3–5 reps');
-    await expect(focus.locator('[data-typed="m0"]')).toHaveText('5');
+    await expect(focus.locator('[data-typed="d0"]')).toHaveText('5');               // suggested
+    await focus.locator('[data-mindone="0"]').click();                               // done as suggested
     await page.clock.runFor(60000);
     await expect(focus).toHaveAttribute('data-minute', '2');
     await expect(focus.locator('.fp-fx')).toHaveText('Australian Pull Ups');
     await expect(focus).toContainText('Target: 8 reps');
-    await expect(focus.locator('[data-typed="m1"]')).toHaveText('8');
-    await page.clock.runFor(60000);
+    await expect(focus.locator('[data-typed="d1"]')).toHaveText('8');
+    await page.clock.runFor(60000);                                                  // minute 2 not confirmed
     await expect(focus.locator('.fp-fx')).toHaveText('Pull Ups');
     await expect(focus).toContainText('Target: 5 reps');
     // minute 3 went differently: 4 done; the target stays 5
-    await page.locator('[data-dec="m2"]').click();
+    await page.locator('[data-dec="d2"]').click();
+    await focus.locator('[data-mindone="2"]').click();
     let run = await storedRun(page);
-    expect(run.blocks[4].minutes).toEqual([5, 8, 4]);
+    expect(run.blocks[4].minutes).toEqual([5, null, 4]);
     expect(run.blocks[4].targets).toEqual({ pullups: 5, australianpullups: 8 });
     await expect(focus).toContainText('Target: 5 reps');
-    // saved as done, with the target kept apart
+    // saved: what was confirmed, the unconfirmed minute empty, the target kept apart
     await next(page, 1);
     await finishRun(page);
     await expect(page.locator('.scr')).toContainText('Workout saved');
     const ev = (await page.evaluate(() => window.CoachProgram.ofType(JSON.parse(localStorage.getItem('spc_c_program')), 'workout_completed'))).filter((e) => e.workoutId === 'P5W3-3').pop();
-    expect(ev.result[4].minutes).toEqual([5, 8, 4]);
+    expect(ev.result[4].minutes).toEqual([5, null, 4]);
     expect(ev.result[4].targets).toEqual({ pullups: 5, australianpullups: 8 });
+    expect(ev.result[4].drafts).toBeUndefined();
   });
 
   test('V06 a run saved before targets were per exercise reads its one number for both exercises', async ({ page }) => {
@@ -283,7 +291,9 @@ test.describe('v44 — one EMOM target per exercise', () => {
     await expect(page.locator('[data-typed="pr"]')).toHaveText('4');
     await expect(page.locator('[data-typed="pr1"]')).toHaveText('5');
     await page.locator('[data-useplan]').click();
-    expect((await storedRun(page)).blocks[4].minutes).toEqual([4, 5, 4, 5, 4, 5, 4, 5, 4, 5]);
+    expect((await storedRun(page)).blocks[4].minutes).toEqual(Array(10).fill(null));
+    await expect(page.locator('[data-typed="d0"]')).toHaveText('4');
+    await expect(page.locator('[data-typed="d1"]')).toHaveText('5');
   });
 
   test('V07 editing a saved EMOM writes nothing of its own into the record: no setup, no targets added', async ({ page }) => {
@@ -600,7 +610,7 @@ test.describe('v44 — the rest timer keeps real time in the background', () => 
     expect(await beeps(page)).toBe(1);
   });
 
-  test('V20 the EMOM clock too: back after 70 s away it is on the right minute, the minutes reached are logged, and no stale cue plays', async ({ page }) => {
+  test('V20 the EMOM clock too: back after 70 s away it is on the right minute, nothing is recorded for the time away, and no stale cue plays', async ({ page }) => {
     await speaker(page);
     await page.clock.install();
     await existingAthlete(page);
@@ -614,7 +624,7 @@ test.describe('v44 — the rest timer keeps real time in the background', () => 
     await page.clock.fastForward(70000);                                              // asleep: 80 s into the EMOM
     await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '2');
     await expect(page.locator('#fpclock .t')).toHaveText('0:40');
-    expect((await storedRun(page)).blocks[4].minutes).toEqual([3, 3]);
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([null, null]);          // rows for the minutes reached, no reps
     expect(await tones(page)).toEqual([]);
     await page.clock.runFor(1000);
     await expect(page.locator('#fpclock .t')).toHaveText('0:39');
@@ -667,28 +677,24 @@ test.describe('v44 — review fixes', () => {
     expect(P.previousMinutes(pyr, { exercise: 'Push Ups', block: 3 })).toBeNull();
   });
 
-  test('V24 a minute removed during the last minute stays removed at the end, and a finished EMOM can still get a minute added', async ({ page }) => {
+  test('V24 the end of the clock records nothing; a finished EMOM keeps its minute rows, and can still get a minute added', async ({ page }) => {
     await page.clock.install();
     await existingAthlete(page);
     await openRun(page, 'P4W4-3');
     await next(page, 4);
     await pause(page);
     await page.locator('[data-clock]').click();
-    await page.clock.runFor(5000 + 11 * 60000);                                       // minute 12 of 12 begins
-    await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '12');
-    expect((await storedRun(page)).blocks[4].minutes.length).toBe(12);
-    await page.locator('[data-emomall]').click();
-    await page.locator('[data-delmin]').click();                                      // not done after all
-    expect((await storedRun(page)).blocks[4].minutes.length).toBe(11);
-    await page.clock.runFor(60000);
+    await page.clock.runFor(5000 + 12 * 60000);                                       // the whole EMOM, nothing confirmed
     await expect(page.locator('#fpclock')).toContainText('EMOM complete');
-    expect((await storedRun(page)).blocks[4].minutes.length).toBe(11);                // not put back
-    // every minute removed after the end: "+ Minute" is still there
-    for (let i = 0; i < 11; i++) await page.locator('[data-delmin]').click();
+    expect((await storedRun(page)).blocks[4].minutes).toEqual(Array(12).fill(null));
+    await expect(page.locator('[data-mindone]')).toHaveCount(12);                    // each still waiting for its Done
+    // every row removed after the end: "+ Minute" is still there, and adds an empty minute
+    for (let i = 0; i < 12; i++) await page.locator('[data-delmin]').click();
     expect((await storedRun(page)).blocks[4].minutes).toEqual([]);
     await expect(page.locator('[data-addmin]')).toBeVisible();
     await page.locator('[data-addmin]').click();
-    expect((await storedRun(page)).blocks[4].minutes).toEqual([3]);
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([null]);
+    await expect(page.locator('[data-typed="d0"]')).toHaveText('3');
   });
 
   test('V25 a run begun before targets were per exercise, its plan already used: the minute card shows the reps chosen then', async ({ page }) => {
@@ -775,6 +781,215 @@ test.describe('v44 — second review fixes', () => {
     await page.clock.runFor(3000);
     await expect(page.locator('#rest')).toContainText('Rest complete!');
     expect(await tones(page)).toEqual([440, 440, 440, 660, 770, 880]);
+  });
+});
+
+// =====================================================================================
+// An EMOM minute is recorded only by its Done (the athlete's decision, 2 Dec 2026).
+test.describe('v44 — EMOM minutes are recorded only by Done', () => {
+  test.beforeEach(async ({ page }) => { page.on('dialog', (d) => d.accept()); });
+  const toEmom12 = async (page) => { await openRun(page, 'P4W4-3'); await next(page, 4); await expect(page.locator('.fp-runcard h2')).toHaveText('Pull Ups'); };
+  const savedEmom = async (page, wid, i) => (await page.evaluate(() => window.CoachProgram.ofType(JSON.parse(localStorage.getItem('spc_c_program')), 'workout_completed'))).filter((e) => e.workoutId === wid).pop().result[i];
+
+  test('E01 starting an EMOM and letting it run creates no performance: the saved workout has no minutes', async ({ page }) => {
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    await page.clock.runFor(5000 + 150000);                                           // countdown, then 2½ minutes
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([null, null, null]);
+    await next(page, 1);
+    await finishRun(page);
+    const r = await savedEmom(page, 'P4W4-3', 4);
+    expect(r.minutes).toEqual([]);
+    const sum = await page.evaluate(() => { const Pr = window.CoachProgram, s = JSON.parse(localStorage.getItem('spc_c_program'));
+      const pk = Pr.applyClarifications(JSON.parse(localStorage.getItem('spc_c_programpkg')));
+      const ev = Pr.ofType(s, 'workout_completed').pop(); return { o: Pr.summaryOf(pk, ev).blocks[4].outcome, cands: Pr.trainingCandidates(s).length }; });
+    expect(sum).toEqual({ o: 'not-done', cands: 0 });
+  });
+
+  test('E02 setting targets — by stepper, by typing, or listing the minutes without the timer — records no reps', async ({ page }) => {
+    await existingAthlete(page);
+    await moveTo(page, 'P5W3');
+    await openRun(page, 'P5W3-3');
+    await next(page, 4);
+    await page.locator('[data-inc="pr"]').click();
+    await type(page, 'pr1', '8');
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([]);
+    await page.locator('[data-useplan]').click();
+    expect((await storedRun(page)).blocks[4].minutes).toEqual(Array(10).fill(null));
+    await expect(page.locator('.fp-set.done')).toHaveCount(0);
+    await next(page, 1);
+    await finishRun(page);
+    expect((await savedEmom(page, 'P5W3-3', 4)).minutes).toEqual([]);
+  });
+
+  test('E03 a new minute records nothing: each minute reached is an empty row with a suggestion', async ({ page }) => {
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    for (let k = 1; k <= 3; k++) {
+      await page.clock.runFor(k === 1 ? 5000 : 60000);
+      await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', String(k));
+      await expect(page.locator('#fpfocus [data-typed="d' + (k - 1) + '"]')).toHaveText('3');
+      await expect(page.locator('#fpfocus [data-mindone="' + (k - 1) + '"]')).toBeVisible();
+    }
+    const r = (await storedRun(page)).blocks[4];
+    expect(r.minutes).toEqual([null, null, null]);
+    expect(r.drafts || {}).toEqual({});
+  });
+
+  test('E04 Done records exactly the number shown: as suggested, corrected down, or a real 0 — and a 0 is not an empty minute', async ({ page }) => {
+    await existingAthlete(page);
+    await toEmom12(page);
+    await page.locator('[data-useplan]').click();
+    await page.locator('[data-mindone="0"]').click();                                  // 3, as suggested
+    await page.locator('[data-dec="d1"]').click();                                     // 2
+    await page.locator('[data-mindone="1"]').click();
+    for (let i = 0; i < 3; i++) await page.locator('[data-dec="d2"]').click();         // down to 0
+    await expect(page.locator('[data-typed="d2"]')).toHaveText('0');
+    await page.locator('[data-mindone="2"]').click();
+    await type(page, 'd3', '6');                                                       // typed
+    await page.locator('[data-mindone="3"]').click();
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([3, 2, 0, 6, ...Array(8).fill(null)]);
+    await expect(page.locator('[data-min="2"] [data-typed="m2"]')).toHaveText('0');    // recorded 0
+    await expect(page.locator('[data-min="4"] [data-mindone="4"]')).toBeVisible();     // not recorded
+    await next(page, 1);
+    await finishRun(page);
+    const r = await savedEmom(page, 'P4W4-3', 4);
+    expect(r.minutes).toEqual([3, 2, 0, 6]);
+    await expect(page.locator('.fp-sumrow').nth(4)).toContainText('3, 2, 0, 6 reps');
+  });
+
+  test('E05 Done leaves the clock exactly as it was: not paused, not restarted, not moved on', async ({ page }) => {
+    await speaker(page);
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    await page.clock.runFor(5000 + 30000);                                             // minute 1, 0:30 left
+    const box = page.locator('#fpclock');
+    await expect(box.locator('.t')).toHaveText('0:30');
+    await clearTones(page);
+    await page.locator('#fpfocus [data-mindone="0"]').click();
+    await expect(box.locator('.t')).toHaveText('0:30');
+    await expect(box.locator('[data-clock]')).toHaveText('Pause');                     // still running
+    await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '1');
+    await expect(box.locator('[data-countdown]')).toHaveCount(0);
+    await page.clock.runFor(1000);
+    await expect(box.locator('.t')).toHaveText('0:29');
+    await page.clock.runFor(29000);                                                    // minute 2 begins on time
+    await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '2');
+    await expect(box.locator('.t')).toHaveText('1:00');
+    expect(await tones(page)).toEqual([440, 440, 440, 660, 770, 880]);                 // the usual cues, nothing extra
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([3, null]);
+  });
+
+  test('E06 a minute never confirmed stays unrecorded: a dash in the record and History, counted in the Finish question, never a 0', async ({ page }) => {
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    await page.clock.runFor(5000);
+    await page.locator('#fpfocus [data-mindone="0"]').click();                         // minute 1: 3
+    await page.clock.runFor(60000);                                                    // minute 2: not confirmed
+    await page.clock.runFor(60000);
+    await page.locator('#fpfocus [data-inc="d2"]').click();
+    await page.locator('#fpfocus [data-mindone="2"]').click();                         // minute 3: 4
+    await expect(page.locator('[data-emomall]')).toHaveText('View all minutes · 1 not recorded');
+    await next(page, 1);
+    await page.locator('[data-finishrun]').click();
+    await expect(page.locator('.sheet .fp-li', { hasText: 'Pull Ups' }).filter({ hasText: 'minutes' })).toContainText('2 of 12 minutes recorded');
+    await page.locator('[data-finishanyway]').click();
+    const r = await savedEmom(page, 'P4W4-3', 4);
+    expect(r.minutes).toEqual([3, null, 4]);
+    await expect(page.locator('.fp-sumrow').nth(4)).toContainText('3, —, 4 reps');
+  });
+
+  test('E07 time in the background records nothing: the clock moves on, the minutes stay unrecorded', async ({ page }) => {
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    await page.clock.runFor(5000 + 20000);
+    await page.clock.fastForward(200000);                                              // asleep for over 3 minutes
+    await backToFront(page);
+    const t = await page.evaluate(() => Date.now());
+    await page.clock.setSystemTime(t + 120000);                                        // and again, timers not running
+    await backToFront(page);
+    await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '6');
+    const r = (await storedRun(page)).blocks[4];
+    expect(r.minutes.every((v) => v == null)).toBe(true);
+    expect(r.minutes.length).toBe(6);
+    await page.clock.fastForward(600000);                                              // past the end, away
+    await backToFront(page);
+    await expect(page.locator('#fpclock')).toContainText('EMOM complete');
+    expect((await storedRun(page)).blocks[4].minutes).toEqual(Array(12).fill(null));
+  });
+
+  test('E08 stopping early records no minute after it: leaving the EMOM stops the clock, and nothing is added later', async ({ page }) => {
+    await page.clock.install();
+    await existingAthlete(page);
+    await toEmom12(page);
+    await pause(page);
+    await page.locator('[data-clock]').click();
+    await page.clock.runFor(5000);
+    await page.locator('#fpfocus [data-mindone="0"]').click();
+    await page.clock.runFor(70000);                                                    // into minute 2, not done
+    await next(page, 1);                                                               // stopped here
+    await page.clock.runFor(600000);
+    await page.locator('[data-prev]').click();
+    await expect(page.locator('#fpfocus')).toHaveCount(0);
+    expect((await storedRun(page)).blocks[4].minutes).toEqual([3, null]);
+    await next(page, 1);
+    await finishRun(page);
+    expect((await savedEmom(page, 'P4W4-3', 4)).minutes).toEqual([3]);
+  });
+
+  test('E09 only confirmed minutes reach History, the sheet total, "Previous", range status and Foundation evidence', () => {
+    const b = C.workouts['P4W4-3'].blocks[4];
+    const blocks = C.workouts['P4W4-3'].blocks.map((x, i) => (i === 4 ? { variant: 'easy', minutes: [5, null, 0, 6, null] } : { variant: 'easy', skipped: true }));
+    const s = P.addEvent(P.emptyState(), Object.assign({ id: 'w1' }, P.completionEvent(C, 'P4W4-3', { blocks }, '2026-11-20T10:00:00.000Z')));
+    const ev = P.ofType(s, 'workout_completed')[0], r = ev.result[4];
+    expect(r.minutes).toEqual([5, null, 0, 6]);                                        // the empty minute after the last recorded one is dropped
+    expect(P.resultVals(b, r)).toBe('5, —, 0, 6 reps');                                // History: a dash, never 0
+    const row = P.sheetRows(C, ev)[4];
+    expect(row.actual).toBe('5, —, 0, 6');
+    expect(row.total).toBe(11);                                                        // 5 + 0 + 6
+    expect(P.summaryOf(C, ev).blocks[4].outcome).toBe('below');                         // 3 recorded of 12, one of them 0
+    expect(P.previousMinutes(s, { exercise: 'Pull Ups', block: 4 }).minutes).toEqual([5, null, 0, 6]);
+    expect(P.performedSets(ev).map((x) => x.value)).toEqual([5, 0, 6]);
+    const cands = P.trainingCandidates(s);
+    expect(cands.map((c) => [c.test, c.value, c.minute])).toEqual([['pullup', 6, 4]]);  // the best recorded minute; never an empty one
+    // a record where nothing was confirmed is no performance at all
+    const none = P.addEvent(P.emptyState(), Object.assign({ id: 'w2' }, P.completionEvent(C, 'P4W4-3', { blocks: blocks.map((x, i) => (i === 4 ? { variant: 'easy', minutes: [null, null], drafts: { 0: 5 } } : x)) }, '2026-11-21T10:00:00.000Z')));
+    const ev2 = P.ofType(none, 'workout_completed')[0];
+    expect(ev2.result[4]).toEqual({ variant: 'easy', minutes: [] });
+    expect(P.summaryOf(C, ev2).blocks[4].outcome).toBe('not-done');
+    expect(P.trainingCandidates(none)).toEqual([]);
+  });
+
+  test('E10 an older record (every minute a number, as before) is read as it always was, and opens for correction unchanged', async ({ page }) => {
+    await existingAthlete(page);
+    await seedRecords(page, [{ workoutId: 'P4W4-3', id: 'old', at: '2026-11-10T10:00:00.000Z', results: { 4: { minutes: [3, 3, 4, 3], plan: { minutes: 12, reps: 3 } } } }]);
+    await page.evaluate(() => window.CoachApp._goto('history'));
+    await page.locator('[data-histev="old"]').click();
+    await expect(page.locator('.sheet')).toContainText('3, 3, 4, 3 reps');
+    await page.locator('.sheet [data-histedit]').click();
+    await next(page, 4);
+    await expect(page.locator('[data-min]')).toHaveCount(4);
+    await expect(page.locator('[data-typed="m2"]')).toHaveText('4');
+    await expect(page.locator('[data-mindone]')).toHaveCount(0);
+    await page.locator('[data-saveedit]').click();                                    // nothing changed: nothing written
+    const evs = await page.evaluate(() => JSON.parse(localStorage.getItem('spc_c_program')).events);
+    expect(evs.filter((e) => e.type === 'workout_edited')).toEqual([]);
+    expect(P.previousMinutes(P.addEvent(P.emptyState(), Object.assign({ id: 'o' }, P.completionEvent(C, 'P4W4-3', { blocks: C.workouts['P4W4-3'].blocks.map((x, i) => (i === 4 ? { variant: 'easy', minutes: [3, 3, 4, 3] } : { variant: 'easy', skipped: true })) }, '2026-11-10T10:00:00.000Z'))), { exercise: 'Pull Ups', block: 4 }).minutes).toEqual([3, 3, 4, 3]);
   });
 });
 

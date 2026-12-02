@@ -261,9 +261,8 @@ never copies a value.
     countdown, which is unchanged), the block shows the minute being done — "Minute X
     of Y" (Y = the minutes planned), its exercise (alternating and cycle EMOMs change
     it, clarification U-2 included), its target and its reps — and moves on by itself
-    each minute. A minute the clock reaches is logged at the planned reps, to be
-    corrected; minutes not reached are not logged, and nothing past the plan. "View all
-    minutes" shows every minute for review or correction; when the EMOM ends, the full
+    each minute. Nothing is recorded by the clock (item 40). "View all minutes" shows
+    every minute for review, confirmation or correction; when the EMOM ends, the full
     list is shown again. The AMRAP clock is unchanged.
 36. Hold or moving: a seconds dose is a hold (stopwatch) unless the exercise is done
     for a time while moving — `Program.TIMED_MOVEMENTS`, by name: Assisted 90 Degree Chin
@@ -274,13 +273,12 @@ never copies a value.
 37. EMOM targets per exercise: before the clock starts, the plan has one reps-each-minute
     target per distinct exercise (one for a single exercise, two for an alternating
     EMOM, four for the Phase 6 cycle), kept as `r.targets` by exercise
-    (`Program.exerciseKey`), each changed on its own. Each minute is logged and shown
-    with its own exercise's target ("Target: 5 reps · prescribed 3–5 reps"); what was
-    done each minute stays in `r.minutes`, apart from the target. A run saved before
-    (one `plan.reps`, or its minutes already logged) reads that for every exercise.
-    At the end of the clock, a minute removed after it was reached stays removed. The prescription, the
-    minute order (U-2 included) and the outcome rules are unchanged; a pyramid has no
-    target and is logged minute by minute, as before.
+    (`Program.exerciseKey`), each changed on its own. Each minute shows its own
+    exercise's target ("Target: 5 reps · prescribed 3–5 reps") and suggests it; what
+    was done each minute stays in `r.minutes`, apart from the target. A run saved before
+    (one `plan.reps`, or its minutes already logged) reads that for every exercise. The
+    prescription, the minute order (U-2 included) and the outcome rules are unchanged;
+    a pyramid has no target and is entered minute by minute, as before.
 38. Previous performance: beside each set, a small "Previous:" line with that set of the
     most recent finished workout that has the same exercise (same name, so the same
     variation and assistance), measured the same way (reps or seconds; one value or per
@@ -301,6 +299,20 @@ never copies a value.
     survives a redraw and a reload, paused or not. Pause, +30s and Skip mean what they
     meant. The browser does not run timers or play sounds while the app is asleep; no
     notification is added.
+40. An EMOM minute is recorded only by its Done (the athlete's decision, 2 Dec 2026):
+    targets guide, they are never results. Each minute shows its target as a
+    suggestion, changed with − / + or by typing (kept apart, `r.drafts`, never saved);
+    Done records the number shown — 0 included — and leaves the clock exactly as it
+    is. A minute not confirmed stays empty (`null`): not a result, not 0. The clock
+    records nothing — not at a new minute, not for time away, not at the end; it only
+    gives the minutes it reached an empty row, to confirm then or later (View all
+    minutes, after the EMOM). "Without the timer" lists the planned minutes the same
+    way. Only recorded minutes reach History (an empty minute is a dash), the sheet
+    total, "Previous", the range status and Foundation evidence; empty minutes after
+    the last recorded one are not kept. Limitation: records saved before this rule
+    (the base "Start: N × R", in the app since v31) hold minutes that were filled in
+    from the plan; they cannot be told apart from minutes counted, so they are read
+    as recorded and left as they are.
 ## 4. Not in this build
 - **Follow-up before full Academy progression:** unify workout evidence with the
   persistent Evidence Ledger (IndexedDB). Today the Foundation evaluator reads

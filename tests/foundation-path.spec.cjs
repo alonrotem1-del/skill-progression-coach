@@ -344,21 +344,26 @@ test.describe('Foundation Path — EMOM in the runner', () => {
     await expect(page.locator('.fp-runcard h2')).toHaveText('Pull Ups');
   }
 
-  test('17 an EMOM starts from a base — minutes and reps each — and any minute can be changed afterwards', async ({ page }) => {
+  test('17 an EMOM plan — minutes and reps each — lists the minutes with the target as a suggestion; each is recorded only by its Done', async ({ page }) => {
     await existingAthlete(page);
     await toEmom(page);
-    await expect(page.locator('[data-useplan]')).toHaveText('Start: 12 × 3');   // the bottom of the prescription
+    await expect(page.locator('[data-useplan]')).toHaveText('Without the timer: 12 × 3');   // the bottom of the prescription
     await page.locator('[data-dec="pm"]').click();                               // 11 minutes
     await page.locator('[data-inc="pr"]').click();                               // 4 reps
     await page.locator('[data-useplan]').click();
-    await expect(page.locator('.fp-set.done')).toHaveCount(11);
-    await page.locator('[data-dec="m1"]').click();                               // minute 2 went to 3
+    await expect(page.locator('[data-min]')).toHaveCount(11);
+    await expect(page.locator('.fp-set.done')).toHaveCount(0);                    // nothing recorded yet
+    expect((await page.evaluate(() => JSON.parse(localStorage.getItem('spc_c_programrun')).blocks[4])).minutes).toEqual(Array(11).fill(null));
+    await expect(page.locator('[data-typed="d0"]')).toHaveText('4');            // the target, as a suggestion
+    await page.locator('[data-mindone="0"]').click();                            // minute 1: 4, as suggested
+    await page.locator('[data-dec="d1"]').click();                               // minute 2 went to 3
+    await page.locator('[data-mindone="1"]').click();
     await page.locator('[data-delmin]').click();                                 // one minute fewer
-    await page.locator('[data-addmin]').click();                                 // and back: a new minute copies the last one
+    await page.locator('[data-addmin]').click();                                 // and back: an empty minute
     await page.locator('[data-delmin]').click();
     const run = await page.evaluate(() => JSON.parse(localStorage.getItem('spc_c_programrun')).blocks[4]);
-    expect(run.minutes).toEqual([4, 3, 4, 4, 4, 4, 4, 4, 4, 4]);
-    expect(run.plan).toBeUndefined();
+    expect(run.minutes).toEqual([4, 3, null, null, null, null, null, null, null, null]);
+    expect(run.targets).toEqual({ pullups: 4 });
     await expect(page.locator('[data-useplan]')).toHaveCount(0);
   });
 
@@ -449,9 +454,9 @@ test.describe('Foundation Path — EMOM in the runner', () => {
     await page.locator('[data-clock]').click();
     await expect(box.locator('[data-countdown]')).toHaveCount(0);
     await expect(box).toContainText('Minute 3');
-    // 4. the minutes logged from the plan are untouched by the clock
+    // 4. the clock records nothing: the listed minutes are still waiting for their Done
     const run = await page.evaluate(() => JSON.parse(localStorage.getItem('spc_c_programrun')).blocks[4]);
-    expect(run.minutes).toEqual(Array(12).fill(3));
+    expect(run.minutes).toEqual(Array(12).fill(null));
   });
 
   test('30 the AMRAP clock still starts at once, with no countdown', async ({ page }) => {
@@ -737,7 +742,7 @@ test.describe('Foundation Path — approved clarifications', () => {
     await page.locator('[data-startpw]').click();
     for (let i = 0; i < 4; i++) await page.locator('[data-next]').click();
     await page.locator('[data-useplan]').click();
-    const labels = page.locator('.fp-set.done .fp-ml');
+    const labels = page.locator('[data-min] .fp-ml');
     await expect(labels.nth(0)).toHaveText('Pull Ups');
     await expect(labels.nth(1)).toHaveText('Australian Pull Ups');
     await expect(labels.nth(2)).toHaveText('Pull Ups');
