@@ -313,6 +313,36 @@ never copies a value.
     (the base "Start: N × R", in the app since v31) hold minutes that were filled in
     from the plan; they cannot be told apart from minutes counted, so they are read
     as recorded and left as they are.
+41. The EMOM as a workout clock (4 Dec 2026): while the clock runs, the screen is
+    the minute under way in one card, the clock first and largest (time left in
+    the minute, "Minute X of Y", a bar of that time, Pause), then its exercise, its
+    own target, the reps in big numbers with big − / +, one big Done and a small
+    "Previous". Done, or Enter in the typed number, records the minute and leaves
+    the clock alone; v45's rule (item 40) is unchanged. The countdown, the cues,
+    Pause, the minute order, the per-exercise targets and View all minutes are as
+    before; the list of minutes is not the default view while the clock runs.
+42. EMOM performance feedback (a reference, never a rule): before an EMOM, the
+    previous comparable one as it was done; after it (clock over, or minutes
+    recorded without it) and on the saved workout, today beside it. Comparable:
+    the same kind of EMOM with the same exercises in the same minute order, the
+    same measure, corrections applied, deleted records and skipped blocks left
+    out, at least one confirmed minute. Only confirmed minutes count (a 0 is a
+    minute done; an empty minute is not, and never a 0). A total with fewer
+    minutes confirmed than planned is "partial", and its average is per confirmed
+    minute with its divisor shown. Totals are compared only between two complete
+    EMOMs of the same length; otherwise the average per confirmed minute, saying
+    why. A two-exercise EMOM is compared exercise by exercise. PRs, the
+    Foundation and unlocks do not read it.
+43. The rest between exercises: Next starts one 1-minute rest at the top of the
+    next exercise, with its name and prescription, +30s, Pause and Skip, when the
+    exercise left behind has something recorded and the next one was not reached
+    before (not going back, not coming forward again to one already seen, not
+    after a skipped or empty exercise, not at Finish, never while correcting a
+    saved workout). It is the workout's one rest: it replaces a set rest still
+    running, a set's Done or a hold's stopwatch or the EMOM / AMRAP clock ends it,
+    and it keeps real time in the background and through a refresh (item 39).
+    Nothing of the next exercise starts by itself. The rests the course writes
+    between sets are unchanged.
 ## 4. Not in this build
 - **Follow-up before full Academy progression:** unify workout evidence with the
   persistent Evidence Ledger (IndexedDB). Today the Foundation evaluator reads

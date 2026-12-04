@@ -559,10 +559,12 @@ test.describe('v44 — the rest timer keeps real time in the background', () => 
     await expect(page.locator('#rest .t')).toHaveText('1:30');
     await page.clock.runFor(1000);
     await expect(page.locator('#rest .t')).toHaveText('1:29');
-    // leaving the exercise ends its rest, as before
+    // leaving the exercise ends its set rest; since v46 the one rest between
+    // exercises takes its place, at the top of the next exercise
     await page.locator('[data-next]').click();
-    await expect(page.locator('#rest .timer')).toHaveCount(0);
-    expect((await storedRun(page)).rest).toBeUndefined();
+    await expect(page.locator('.timer')).toHaveCount(1);
+    await expect(page.locator('.fp-between .t')).toHaveText('1:00');
+    expect((await storedRun(page)).rest).toMatchObject({ cursor: 1, between: true, secs: 60 });
   });
 
   test('V18 Pause still stops the rest — in the background and through a refresh — and Resume and +30s go on from there', async ({ page }) => {
@@ -852,8 +854,7 @@ test.describe('v44 — EMOM minutes are recorded only by Done', () => {
     for (let i = 0; i < 3; i++) await page.locator('[data-dec="d2"]').click();         // down to 0
     await expect(page.locator('[data-typed="d2"]')).toHaveText('0');
     await page.locator('[data-mindone="2"]').click();
-    await type(page, 'd3', '6');                                                       // typed
-    await page.locator('[data-mindone="3"]').click();
+    await type(page, 'd3', '6');                                                       // typed; Enter is its Done (v46)
     expect((await storedRun(page)).blocks[4].minutes).toEqual([3, 2, 0, 6, ...Array(8).fill(null)]);
     await expect(page.locator('[data-min="2"] [data-typed="m2"]')).toHaveText('0');    // recorded 0
     await expect(page.locator('[data-min="4"] [data-mindone="4"]')).toBeVisible();     // not recorded

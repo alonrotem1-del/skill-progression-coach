@@ -808,6 +808,41 @@
     .fp-focus .fp-prev{margin:2px 0 0}
     .fp-sug .num{color:var(--muted);font-style:italic}
     .fp-focus .fp-set .btn{margin:0}
+    /* the EMOM minute under way: the clock first and largest */
+    .fp-live{padding:14px 12px 12px}
+    .fp-live .fp-clock{background:none;margin:0 0 4px;padding:0}
+    .fp-live .fp-clock .t{font-size:clamp(76px,26vw,120px);line-height:1;letter-spacing:-2px;margin:2px 0}
+    .fp-live .fp-clock .t.paused{opacity:.45}
+    .fp-ck{font-size:15px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--accent)}
+    .fp-mbar{height:8px;background:var(--hair);border-radius:4px;overflow:hidden;margin:8px 0 8px}
+    .fp-mbar i{display:block;height:100%;background:var(--accent);transition:width .25s linear}
+    .fp-live .btn.fp-cbtn{margin:0 auto;display:inline-block;width:auto;padding:8px 22px}
+    .fp-live .fp-fx{font-size:26px;margin:12px 0 2px;border-top:1px solid var(--hair);padding-top:12px}
+    .fp-live .fp-pres{font-size:16px}
+    .fp-repk{font-size:12px;font-weight:700;color:var(--muted);margin-top:12px}
+    .fp-live .fp-livereps{padding:4px 0}
+    .fp-live .stepper{gap:14px}
+    .fp-live .stepper button{width:64px;height:64px;border-radius:16px;font-size:32px}
+    .fp-live .stepper .num{min-width:84px;font-size:52px;font-variant-numeric:tabular-nums}
+    .fp-live .stepper input.num{width:96px;font-size:40px}
+    .fp-live .fp-sug .num{color:var(--muted)}
+    .fp-live .btn.fp-done{display:block;width:100%;font-size:20px;padding:16px;margin:8px 0 0}
+    .fp-live .fp-minrec{display:inline-block;margin-top:8px;font-size:14px}
+    .fp-live .fp-prev{font-size:13px;margin-top:8px}
+    .fp-live .fp-k{margin-top:10px}
+    /* the rest between exercises, at the top of the next one */
+    .fp-between:empty{display:none}
+    .fp-between .timer{margin:0 0 10px;border-color:var(--accent)}
+    .fp-upnext{font-size:14px;margin-top:6px;line-height:1.4}
+    /* EMOM performance feedback */
+    .fp-emsum{margin:10px 0}
+    .fp-sline{font-size:14px;font-weight:700;margin-top:4px;line-height:1.4}
+    .fp-sline.small{font-weight:500}
+    .fp-cmp{width:100%;border-collapse:collapse;margin-top:6px;font-size:14px}
+    .fp-cmp th,.fp-cmp td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--hair);vertical-align:top}
+    .fp-cmp tr:first-child th{font-size:12px;color:var(--muted)}
+    .fp-cmp td{font-weight:800}
+    .fp-cmp td.fp-ch{color:var(--accent);white-space:nowrap}
     .fp-out{margin-top:10px}
     .fp-nav{display:flex;gap:8px;margin:6px 0 20px}
     .fp-nav .btn{margin:0;flex:1}
@@ -860,23 +895,23 @@
       window.dispatchEvent(new Event('spc-installed'));
     });
   </script>
-  <script src="data.js?v=20261202a"></script>
-  <script src="week.js?v=20261202a"></script>
-  <script src="daily.js?v=20261202a"></script>
-  <script src="engine.js?v=20261202a"></script>
-  <script src="progress.js?v=20261202a"></script>
-  <script src="store.js?v=20261202a"></script>
-  <script src="duration.js?v=20261202a"></script>
-  <script src="adapt.js?v=20261202a"></script>
-  <script src="settings.js?v=20261202a"></script>
-  <script src="idb.js?v=20261202a"></script>
-  <script src="context.js?v=20261202a"></script>
-  <script src="evaluator.js?v=20261202a"></script>
-  <script src="shadow.js?v=20261202a"></script>
-  <script src="evidence.js?v=20261202a"></script>
-  <script src="goals.js?v=20261202a"></script>
-  <script src="backup.js?v=20261202a"></script>
-  <script src="program.js?v=20261202a"></script>
-  <script src="app.js?v=20261202a"></script>
+  <script src="data.js?v=20261204a"></script>
+  <script src="week.js?v=20261204a"></script>
+  <script src="daily.js?v=20261204a"></script>
+  <script src="engine.js?v=20261204a"></script>
+  <script src="progress.js?v=20261204a"></script>
+  <script src="store.js?v=20261204a"></script>
+  <script src="duration.js?v=20261204a"></script>
+  <script src="adapt.js?v=20261204a"></script>
+  <script src="settings.js?v=20261204a"></script>
+  <script src="idb.js?v=20261204a"></script>
+  <script src="context.js?v=20261204a"></script>
+  <script src="evaluator.js?v=20261204a"></script>
+  <script src="shadow.js?v=20261204a"></script>
+  <script src="evidence.js?v=20261204a"></script>
+  <script src="goals.js?v=20261204a"></script>
+  <script src="backup.js?v=20261204a"></script>
+  <script src="program.js?v=20261204a"></script>
+  <script src="app.js?v=20261204a"></script>
 </body>
 </html>

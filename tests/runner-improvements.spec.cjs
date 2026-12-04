@@ -894,16 +894,28 @@ test.describe('Runner improvements — the EMOM screen', () => {
     await field.fill('5');
     await page.clock.runFor(15000);                                                 // minute 2 begins while typing
     await expect(field).toBeVisible();                                              // the field is still there
-    await field.press('Enter');
+    await field.blur();                                                             // left without Enter: a suggestion only
     await page.clock.runFor(1000);                                                  // the redraw comes after it
     await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '2');
-    const r = (await storedRun(page)).blocks[4];
+    let r = (await storedRun(page)).blocks[4];
     expect(r.minutes).toEqual([null, null]);                                         // typed, not confirmed: not recorded
     expect(r.drafts).toEqual({ 0: 5 });                                              // kept as minute 1's suggestion
     await page.locator('[data-emomall]').click();
     await expect(page.locator('[data-typed="d0"]')).toHaveText('5');
     await page.locator('[data-mindone="0"]').click();
     expect((await storedRun(page)).blocks[4].minutes).toEqual([5, null]);
+    // v46: Enter in the number is its minute's Done — the minute it was typed for,
+    // even when the next minute began meanwhile
+    await page.locator('[data-emomnow]').click();
+    await page.clock.runFor(50000);                                                 // 0:50 into minute 2
+    await page.locator('#fpfocus [data-typed="d1"]').click();
+    await field.fill('7');
+    await page.clock.runFor(15000);                                                 // minute 3 begins while typing
+    await expect(field).toBeVisible();
+    await field.press('Enter');
+    r = (await storedRun(page)).blocks[4];
+    expect(r.minutes).toEqual([5, 7, null]);
+    await expect(page.locator('#fpfocus')).toHaveAttribute('data-minute', '3');
   });
 
   test('R22 the AMRAP is unchanged: no countdown, no minute card, its clock counts down at once', async ({ page }) => {

@@ -539,6 +539,76 @@
     return null;
   }
 
+  // ---- an EMOM's performance, and the previous comparable one (SPC; feedback only) --
+  // Only confirmed minutes count: a minute recorded as 0 is a minute done with 0
+  // reps; a minute never confirmed is not a minute done, and never a 0. The
+  // planned minutes are the athlete's plan (r.plan) when there is one, else the
+  // minute rows the EMOM had. A total is "partial" when fewer minutes were
+  // confirmed than planned; its average is over the confirmed minutes.
+  function round2(x) { return Math.round(x * 100) / 100; }
+  function emomStats(pb, r, planned) {
+    var v = (r && r.variant) || 'easy', by = [], idx = {}, total = 0, n = 0;
+    var slot = function (x) { var key = exerciseKey(x); if (idx[key] == null) { idx[key] = by.length; by.push({ exercise: x, key: key, minutes: 0, total: 0, avg: null }); } return by[idx[key]]; };
+    emomExercises(pb, v).forEach(slot);
+    ((r && r.minutes) || []).forEach(function (val, k) {
+      if (val == null || val === '') return;
+      var e = slot(minuteName(pb, v, k)); e.minutes++; e.total += +val; n++; total += +val;
+    });
+    by.forEach(function (e) { if (e.minutes) e.avg = round2(e.total / e.minutes); });
+    var pl = planned != null ? planned : r && r.plan && r.plan.minutes != null ? r.plan.minutes : ((r && r.minutes) || []).length;
+    return { planned: pl || null, confirmed: n, total: total, avg: n ? round2(total / n) : null,
+      complete: !!n && n >= (pl || 0), byExercise: by };
+  }
+  // What makes two EMOMs comparable: the same kind of EMOM (one exercise,
+  // alternating, cycle, pyramid) with the same exercises (same names, so the same
+  // variation and assistance) in the same minute order.
+  function emomShape(pb, variant) {
+    var v = variant || 'easy';
+    if (pb.style === 'pyramid') return 'pyramid|' + exerciseKey(minuteName(pb, v, 0));
+    var keys = []; for (var k = 0; k < emomPeriod(pb); k++) keys.push(exerciseKey(minuteName(pb, v, k)));
+    return (pb.style || 'single') + '|' + keys.join(',');
+  }
+  // q = { shape, unit, block }; opts = { exclude: record id, before: ISO time, pkg }.
+  // The most recent finished workout with a comparable EMOM that has at least one
+  // confirmed minute (corrections applied, deleted records and skipped blocks
+  // left out), as its actual results — never its targets.
+  function previousEmom(state, q, opts) {
+    opts = opts || {};
+    var list = prevRecords(state), before = opts.before ? new Date(opts.before) : null;
+    for (var i = 0; i < list.length; i++) {
+      var ev = list[i]; if (ev.id === opts.exclude) continue;
+      if (before && recordTime(ev) && new Date(recordTime(ev)) >= before) continue;
+      var hit = null;
+      ev.prescription.blocks.forEach(function (pb, bi) {
+        var r = ev.result[bi]; if (!r || r.skipped || pb.kind !== 'emom') return;
+        if (emomShape(pb, r.variant) !== q.shape || snapUnit(ev, pb, bi, opts.pkg) !== (q.unit || null)) return;
+        var st = emomStats(pb, r); if (!st.confirmed) return;
+        if (!hit || bi === q.block) hit = st;
+      });
+      if (hit) return { eventId: ev.id, workoutId: ev.workoutId, date: recordTime(ev), stats: hit };
+    }
+    return null;
+  }
+  // Today against the previous comparable EMOM. Totals are compared only when
+  // both EMOMs were complete and the same length; otherwise only the average per
+  // confirmed minute is, and why is said (a partial EMOM, a different length).
+  // Each exercise is compared on its own, by the same rule.
+  function emomCompare(today, prev) {
+    if (!today || !prev) return null;
+    var same = today.complete && prev.complete && today.planned === prev.planned && today.confirmed === prev.confirmed;
+    var d = function (a, b) { return a == null || b == null ? null : round2(a - b); };
+    var pidx = {}; prev.byExercise.forEach(function (e) { pidx[e.key] = e; });
+    return {
+      totals: same, partial: !today.complete || !prev.complete, lengthDiffers: today.planned !== prev.planned,
+      total: same ? today.total - prev.total : null, avg: d(today.avg, prev.avg),
+      byExercise: today.byExercise.map(function (e) {
+        var p = pidx[e.key] || { minutes: 0, total: 0, avg: null };
+        var sameEx = same && e.minutes === p.minutes;
+        return { exercise: e.exercise, key: e.key, today: e, prev: p, total: sameEx ? e.total - p.total : null, avg: d(e.avg, p.avg) };
+      })
+    };
+  }
+
   // Every single set a workout record holds, with the exercise it was.
   function performedSets(ev) {
     var out = [];
@@ -842,6 +912,7 @@
     timeBased: timeBased, recorded: recorded, minuteExercise: minuteExercise, editEvent: editEvent,
     exerciseKey: exerciseKey, TIMED_MOVEMENTS: TIMED_MOVEMENTS, isHold: isHold, minuteName: minuteName, emomPeriod: emomPeriod, emomExercises: emomExercises,
     previousSets: previousSets, previousMinutes: previousMinutes,
+    emomStats: emomStats, emomShape: emomShape, previousEmom: previousEmom, emomCompare: emomCompare, snapshotUnit: snapshotUnit,
     completionEvent: completionEvent, completions: completions, summaryOf: summaryOf, skipOf: skipOf, deloadSkipOf: deloadSkipOf,
     blockName: blockName, resultVals: resultVals, sheetRows: sheetRows,
     CLARIFICATIONS: CLARIFICATIONS, applyClarifications: applyClarifications,
